@@ -198,7 +198,8 @@ and never from the record's own `format.salt` or `format.kdf` (**R10**), and MAY
 contradict that version. Otherwise a tampered record could redirect key derivation. `keyGeneration` is reserved for
 rotation, which this version does not define; it is always `1`. Schema `/1` records (Squirrel Tracks) stay
 readable and describe format 1. The retrieval check, the reminder cadence and backups are in the design notes
-(§16 there) and are not part of the wire contract.
+(§16 and §17 of the design notes, `docs/local-first-sync-handoff.md` in the Squirrel Tracks repository) and are not
+part of the wire contract.
 
 ## 9. Legacy format 1 (read only)
 
@@ -213,13 +214,16 @@ can write the repository can plant any old v1 file under any name and a client w
 and merge it: exactly the swap attacks v2 prevents. Merge idempotence limits the damage. This is the reason the
 legacy path is temporary. An empty v1 state is 29 bytes like v2 (1 + 12 + 16), so the minimum length is the same.
 
-**Migration** (Squirrel Tracks only, since no other app has v1 files):
+**Migration** (Squirrel Tracks only, since no other app has v1 files). Design notes §17 makes this a **two-phase
+rollout**, so a mixed fleet cannot corrupt data:
 
 1. Export the local data first.
-2. A v2 client reads and merges every v1 file, then writes its own file in v2 **at the same path**. Old clients see
-   version byte 2, which their existing rule reports as "written by a newer version"; they stop and overwrite
-   nothing, so a mixed fleet cannot corrupt data. They must be updated before they sync again.
-3. Never convert by overwriting an undecryptable file.
+2. **Phase A:** release a client that reads v1 and v2 and still **writes v1**, and get it onto every device. It also
+   carries the own-file rule of §5, so it never overwrites an unreadable or newer file of its own.
+3. **Phase B:** only when no device runs older code, release the client that writes v2 **at the same path**.
+   An older client that still turns up sees version byte 2, reports "written by a newer version" and overwrites
+   nothing.
+4. Never convert by overwriting an undecryptable file.
 
 New apps start at version 2 and carry no legacy code.
 
@@ -268,6 +272,6 @@ history and wherever the link is pasted.
 3. A key-check value (a short HKDF output with its own `info`) would tell "wrong secret" from "damaged file"
    exactly, instead of the §5 heuristic. Because the key already includes `appId` and `folder`, it reveals only
    that two secrets are equal for the same app and folder.
-4. Rotation and `keyGeneration` semantics (design notes §16, stage 4).
+4. Rotation and `keyGeneration` semantics (design notes §16, stage 4, as revised by §17).
 5. Whether `deviceId` should be registered somewhere so a lost device's file can be named in the app.
 6. Maximum state size and what to do beyond it (needs a real-repository test).

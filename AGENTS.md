@@ -19,12 +19,13 @@ These apply to every AI model and tool in this repo. Read [README.md](README.md)
   merge (SPEC.md §1).
 - **Consumers are other projects.** Their code (for example triplog in deliverd) lives in their repos. Do not edit
   them from here; describe what they need to change.
-- **Design background** is in the devcontainer-kit repo's `local-first-sync-handoff.md` (data-model lessons,
-  security model, recovery plan). It describes Squirrel Tracks, the first implementation; where it and SPEC.md
-  disagree on the wire format, SPEC.md wins.
+- **Design background** is in `docs/local-first-sync-handoff.md` in the Squirrel Tracks repository (data-model
+  lessons, security model, recovery plan, and §17, the review that overrides §15-§16 where they differ). The copy
+  in devcontainer-kit is an older snapshot; do not use it. The notes describe Squirrel Tracks, the first
+  implementation; where they and SPEC.md disagree on the wire format, SPEC.md wins.
 - **Ask before anything outward-facing:** pushing, publishing to npm, creating or renaming the GitHub repository,
-  changing its settings. The GitHub repository is still named `local-first-github-sync`; the package is
-  `local-first-repo-sync`.
+  changing its settings. The GitHub repository and the package are both `local-first-repo-sync`; this local folder
+  is still named `local-first-github-sync`.
 - **Scheduled checks cost no AI usage.** Use Dependabot and plain scripts, not scheduled AI runs.
 - **Explain why in comments**, for the owner. Name functions and scripts for what they do.
 - **Rules for AI are for every model:** write them here, not in a tool-specific file, unless the owner names a tool.
