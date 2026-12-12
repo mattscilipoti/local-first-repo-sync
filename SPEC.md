@@ -198,7 +198,7 @@ and never from the record's own `format.salt` or `format.kdf` (**R10**), and MAY
 contradict that version. Otherwise a tampered record could redirect key derivation. `keyGeneration` is reserved for
 rotation, which this version does not define; it is always `1`. Schema `/1` records (Squirrel Tracks) stay
 readable and describe format 1. The retrieval check, the reminder cadence and backups are in the design notes
-(§16 and §17 of the design notes, `docs/local-first-sync-handoff.md` in the Squirrel Tracks repository) and are not
+(§16 and §17 of [`docs/design-notes.md`](docs/design-notes.md)) and are not
 part of the wire contract.
 
 ## 9. Legacy format 1 (read only)

@@ -36,10 +36,11 @@ git repository you own, end-to-end encrypted.
 
 ## Where the design lives
 
-The working implementation and the full design notes (data-model rules, file format, security model,
-decisions and the recovery plan) are in the
-[Squirrel Tracks](https://github.com/mattscilipoti/squirrel-tracks) app, especially
-[`docs/local-first-sync-handoff.md`](https://github.com/mattscilipoti/squirrel-tracks/blob/main/docs/local-first-sync-handoff.md).
+- [`SPEC.md`](SPEC.md) and [`test-vectors/`](test-vectors/): the wire format and protocol.
+- [`docs/design-notes.md`](docs/design-notes.md): data-model rules, security model, decisions, the recovery plan
+  and the review that revised it.
+- The working implementation is in the [Squirrel Tracks](https://github.com/mattscilipoti/squirrel-tracks) app,
+  which will become the first consumer of this package.
 
 ## License
 

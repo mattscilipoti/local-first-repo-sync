@@ -19,9 +19,9 @@ These apply to every AI model and tool in this repo. Read [README.md](README.md)
   merge (SPEC.md §1).
 - **Consumers are other projects.** Their code (for example triplog in deliverd) lives in their repos. Do not edit
   them from here; describe what they need to change.
-- **Design background** is in `docs/local-first-sync-handoff.md` in the Squirrel Tracks repository (data-model
-  lessons, security model, recovery plan, and §17, the review that overrides §15-§16 where they differ). The copy
-  in devcontainer-kit is an older snapshot; do not use it. The notes describe Squirrel Tracks, the first
+- **Design background** is in `docs/design-notes.md` (data-model lessons, security model, recovery plan, and §17,
+  the review that overrides §15-§16 where they differ). They were moved here from Squirrel Tracks, which will keep
+  an overview and a pointer; devcontainer-kit keeps only a pointer. The notes describe Squirrel Tracks, the first
   implementation; where they and SPEC.md disagree on the wire format, SPEC.md wins.
 - **Ask before anything outward-facing:** pushing, publishing to npm, creating or renaming the GitHub repository,
   changing its settings. The GitHub repository, the package and this folder are all named `local-first-repo-sync`.
