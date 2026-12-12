@@ -15,18 +15,18 @@ v2 = json.loads((root / "v2.json").read_text())
 v1 = json.loads((root / "v1-legacy.json").read_text())
 
 def field(s): b = s.encode(); return struct.pack(">I", len(b)) + b
-def key_info(app, folder): return v2["keyLabel"].encode() + b"\0" + field(app) + field(folder)
-def aad(app, folder, dev): return bytes([2]) + field(app) + field(folder) + field(dev)
-def derive(secret, app, folder):
-    return HKDF(hashes.SHA256(), 32, v2["hkdfSalt"].encode(), key_info(app, folder)).derive(secret.encode())
+def key_info(app, project): return v2["keyLabel"].encode() + b"\0" + field(app) + field(project)
+def aad(app, project, dev): return bytes([2]) + field(app) + field(project) + field(dev)
+def derive(secret, app, project):
+    return HKDF(hashes.SHA256(), 32, v2["hkdfSalt"].encode(), key_info(app, project)).derive(secret.encode())
 
-def open_file(secret, app, folder, dev, file):
+def open_file(secret, app, project, dev, file):
     if len(file) < 1 or file[0] == 0: return "malformed", None
     if file[0] > 2: return "newer", None
     if file[0] == 1: return "legacy", None
     if len(file) < 29: return "malformed", None
     try:
-        return "ok", AESGCM(derive(secret, app, folder)).decrypt(file[1:13], file[13:], aad(app, folder, dev))
+        return "ok", AESGCM(derive(secret, app, project)).decrypt(file[1:13], file[13:], aad(app, project, dev))
     except InvalidTag:
         return "undecryptable", None
 
@@ -36,21 +36,21 @@ def check(name, cond):
     if not cond: failures += 1; print("FAIL", name)
 
 for p in v2["positive"]:
-    key = derive(v2["secret"], p["appId"], p["folder"])
+    key = derive(v2["secret"], p["appId"], p["project"])
     check(p["name"] + " key", key.hex() == p["keyHex"])
-    check(p["name"] + " aad", aad(p["appId"], p["folder"], p["deviceId"]).hex() == p["additionalDataHex"])
+    check(p["name"] + " aad", aad(p["appId"], p["project"], p["deviceId"]).hex() == p["additionalDataHex"])
     ct = AESGCM(key).encrypt(bytes.fromhex(p["ivHex"]), bytes.fromhex(p["plaintextHex"]), bytes.fromhex(p["additionalDataHex"]))
     check(p["name"] + " file", (bytes([2]) + bytes.fromhex(p["ivHex"]) + ct).hex() == p["fileHex"])
-    outcome, plain = open_file(v2["secret"], p["appId"], p["folder"], p["deviceId"], bytes.fromhex(p["fileHex"]))
+    outcome, plain = open_file(v2["secret"], p["appId"], p["project"], p["deviceId"], bytes.fromhex(p["fileHex"]))
     check(p["name"] + " open", outcome == "ok" and plain.hex() == p["plaintextHex"])
 
 for n in v2["negative"]:
-    outcome, _ = open_file(n["secret"], n["appId"], n["folder"], n["deviceId"], bytes.fromhex(n["fileHex"]))
+    outcome, _ = open_file(n["secret"], n["appId"], n["project"], n["deviceId"], bytes.fromhex(n["fileHex"]))
     check(n["name"], outcome == n["expect"])
 
 a, b = v2["ambiguity"]["a"], v2["ambiguity"]["b"]
-check("ambiguity a", aad(a["appId"], a["folder"], a["deviceId"]).hex() == a["additionalDataHex"])
-check("ambiguity b", aad(b["appId"], b["folder"], b["deviceId"]).hex() == b["additionalDataHex"])
+check("ambiguity a", aad(a["appId"], a["project"], a["deviceId"]).hex() == a["additionalDataHex"])
+check("ambiguity b", aad(b["appId"], b["project"], b["deviceId"]).hex() == b["additionalDataHex"])
 check("ambiguity differs", a["additionalDataHex"] != b["additionalDataHex"])
 
 f1 = bytes.fromhex(v1["fileHex"])

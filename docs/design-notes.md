@@ -602,3 +602,37 @@ message})`, optional `history`/`readAt` (used by `recover --at`), and normalized
   AES-GCM additional data, two-phase rollout, cross-folder and skew tests, and the integration test above.
 - **Later:** skill and prompts (live pairing as an appendix), the rest of §16, a second transport only if a real
   need appears, and the independent security review before 1.0.
+
+## 18. What Squirrel Tracks implemented (2026-12-12)
+
+Added after the move here. It records what the first implementation built after §17, so the spec and these notes
+match the code. The source is Squirrel Tracks' commits `cde8b44` through `f25a716` (recovery, own-file handling,
+`recover`, project folders and the migration into them). Where this section differs from §15-§17 about what exists,
+this section is current; where it differs from [`SPEC.md`](../SPEC.md) about the wire format, `SPEC.md` wins.
+
+**Done (§17 Stage 1, in the app):**
+- The own-file policy: a device never silently replaces its own unreadable or newer file. It holds, reports
+  `own-file-unreadable` or `needs-update`, and replaces only after an explicit choice that names what is lost.
+- The recovery record, with a masked retrieval check (4 random positions of the secret), a 90-day reminder and a
+  7-day snooze, and `joinFromRecord` to restore from it. Only non-secret status is stored.
+- Separate `lastPull`, `lastPush` and `lastLocalChange` times.
+- The `.ettbackup` wrapper (magic line, JSON metadata with date and app version, then the Yjs state); bare older
+  backups still load, but an older build cannot import the new format.
+- `scripts/devices.cjs recover`: reads every file readable with the record, optionally as of a date or commit (the
+  contents API `ref`), merges them and writes a backup. It never writes to the repository.
+- Unusable files are remembered by `sha` so polls do not refetch them; `recover` warns about newer-version files.
+
+**Project folders (changes §15's "`appId` namespaces the repo folder"):**
+- The name in the code is **project**, and it is a prefix: files live in `<project>/devices/<deviceId>.bin`. New
+  setups use `squirrel-tracks`; setups from before keep `devices/` at the repository root (project empty).
+  `project` travels in the link (`#github=…&secret=…[&project=…]`) and the recovery record. SPEC.md uses the same
+  word. The `/1` recovery record's `folder` field holds the whole devices directory, not the project.
+- Moving a root setup into the project folder keeps the key, reads the old directory read-only until it is deleted,
+  republishes the merged data, and a new device with no key refuses to start when **either** directory already has
+  files. Nothing is deleted automatically.
+
+**Still open or not yet built:** the extraction and format v2 (Stages 2 and 3), the `RepoSync`/transport split, the
+opt-in integration test against a real repository, the golden v1 fixture for extraction (the v1 vector in this
+repository is generated from today's encryption and checked against it), and the Squirrel Tracks working-tree
+changes made after `f25a716`, which were not read for this section.
+

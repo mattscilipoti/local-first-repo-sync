@@ -15,7 +15,7 @@ export const HKDF_SALT = "local-first-repo-sync/v2";
 export const KEY_LABEL = "local-first-repo-sync/v2/aes-256-gcm";
 
 export const APP_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-export const FOLDER = /^$|^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/;
+export const PROJECT = /^$|^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/;
 export const DEVICE_ID = /^[0-9a-f]{16}$/;
 export const SECRET = /^[A-Za-z0-9_-]{22}$/;
 
@@ -39,30 +39,30 @@ function join(...parts) {
   return out;
 }
 
-export function checkContext({ appId, folder, deviceId }) {
+export function checkContext({ appId, project, deviceId }) {
   if (!APP_ID.test(appId)) throw new Error("invalid appId");
-  if (!FOLDER.test(folder) || folder.split("/").some((s) => s === "." || s === ".."))
-    throw new Error("invalid folder");
+  if (!PROJECT.test(project) || project.length > 100 || project.split("/").some((s) => s === "." || s === ".."))
+    throw new Error("invalid project");
   if (!DEVICE_ID.test(deviceId)) throw new Error("invalid deviceId");
 }
 
-/** HKDF info: the key is specific to the app and folder, not only to the secret. */
-export function keyInfo({ appId, folder }) {
-  return join(text.encode(KEY_LABEL), new Uint8Array([0]), field(appId), field(folder));
+/** HKDF info: the key is specific to the app and project, not only to the secret. */
+export function keyInfo({ appId, project }) {
+  return join(text.encode(KEY_LABEL), new Uint8Array([0]), field(appId), field(project));
 }
 
-/** AES-GCM additional data: binds a file to its version, app, folder and device. */
-export function additionalData({ appId, folder, deviceId }) {
-  return join(new Uint8Array([VERSION]), field(appId), field(folder), field(deviceId));
+/** AES-GCM additional data: binds a file to its version, app, project and device. */
+export function additionalData({ appId, project, deviceId }) {
+  return join(new Uint8Array([VERSION]), field(appId), field(project), field(deviceId));
 }
 
-export async function deriveKey(secret, { appId, folder }) {
+export async function deriveKey(secret, { appId, project }) {
   if (!SECRET.test(secret)) throw new Error("invalid secret");
   const material = await subtle.importKey("raw", text.encode(secret), "HKDF", false, [
     "deriveBits",
   ]);
   const bits = await subtle.deriveBits(
-    { name: "HKDF", hash: "SHA-256", salt: text.encode(HKDF_SALT), info: keyInfo({ appId, folder }) },
+    { name: "HKDF", hash: "SHA-256", salt: text.encode(HKDF_SALT), info: keyInfo({ appId, project }) },
     material,
     256,
   );
@@ -74,13 +74,13 @@ async function aesKey(bytes, usage) {
 }
 
 /** file = [version 2][12-byte IV][ciphertext || 16-byte tag] */
-export async function seal({ secret, appId, folder, deviceId, plaintext, iv }) {
-  checkContext({ appId, folder, deviceId });
+export async function seal({ secret, appId, project, deviceId, plaintext, iv }) {
+  checkContext({ appId, project, deviceId });
   if (iv.length !== IV_BYTES) throw new Error("iv must be 12 bytes");
-  const key = await aesKey(await deriveKey(secret, { appId, folder }), "encrypt");
+  const key = await aesKey(await deriveKey(secret, { appId, project }), "encrypt");
   const sealed = new Uint8Array(
     await subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: additionalData({ appId, folder, deviceId }), tagLength: 128 },
+      { name: "AES-GCM", iv, additionalData: additionalData({ appId, project, deviceId }), tagLength: 128 },
       key,
       plaintext,
     ),
@@ -93,22 +93,22 @@ export async function seal({ secret, appId, folder, deviceId, plaintext, iv }) {
  *   "malformed"      too short, or version 0: not a sync file
  *   "newer"          version above 2: written by a newer app; never read, never overwritten
  *   "legacy"         version 1: read it with the legacy rules (SPEC.md §9)
- *   "undecryptable"  authentication failed: wrong secret, app, folder or device, or damage
+ *   "undecryptable"  authentication failed: wrong secret, app, project or device, or damage
  */
-export async function open({ secret, appId, folder, deviceId, file }) {
-  checkContext({ appId, folder, deviceId });
+export async function open({ secret, appId, project, deviceId, file }) {
+  checkContext({ appId, project, deviceId });
   if (file.length < 1 || file[0] === 0) return { outcome: "malformed" };
   if (file[0] > VERSION) return { outcome: "newer" };
   if (file[0] === 1) return { outcome: "legacy" };
   if (file.length < MIN_FILE_BYTES) return { outcome: "malformed" };
   try {
-    const key = await aesKey(await deriveKey(secret, { appId, folder }), "decrypt");
+    const key = await aesKey(await deriveKey(secret, { appId, project }), "decrypt");
     const plaintext = new Uint8Array(
       await subtle.decrypt(
         {
           name: "AES-GCM",
           iv: file.slice(1, 1 + IV_BYTES),
-          additionalData: additionalData({ appId, folder, deviceId }),
+          additionalData: additionalData({ appId, project, deviceId }),
           tagLength: 128,
         },
         key,

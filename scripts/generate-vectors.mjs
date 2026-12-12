@@ -13,10 +13,10 @@ const iv = (start) => Uint8Array.from({ length: 12 }, (_, i) => start + i);
 const binary = Uint8Array.from({ length: 64 }, (_, i) => (i * 7 + 3) & 0xff);
 
 const cases = [
-  { name: "folder-and-app", appId: "triplog", folder: "triplog", deviceId: "0123456789abcdef", plaintext: text.encode("hello, triplog"), iv: iv(0x00) },
-  { name: "empty-folder-legacy-layout", appId: "squirrel-tracks", folder: "", deviceId: "fedcba9876543210", plaintext: binary, iv: iv(0x10) },
-  { name: "nested-folder", appId: "picr", folder: "deliverd/picr", deviceId: "00000000000000ff", plaintext: text.encode('{"rows":[],"tombstones":[]}'), iv: iv(0x20) },
-  { name: "empty-state", appId: "triplog", folder: "triplog", deviceId: "0123456789abcdef", plaintext: new Uint8Array(0), iv: iv(0x30) },
+  { name: "project-and-app", appId: "triplog", project: "triplog", deviceId: "0123456789abcdef", plaintext: text.encode("hello, triplog"), iv: iv(0x00) },
+  { name: "empty-project-legacy-layout", appId: "squirrel-tracks", project: "", deviceId: "fedcba9876543210", plaintext: binary, iv: iv(0x10) },
+  { name: "nested-project", appId: "picr", project: "deliverd/picr", deviceId: "00000000000000ff", plaintext: text.encode('{"rows":[],"tombstones":[]}'), iv: iv(0x20) },
+  { name: "empty-state", appId: "triplog", project: "triplog", deviceId: "0123456789abcdef", plaintext: new Uint8Array(0), iv: iv(0x30) },
 ];
 
 const positive = [];
@@ -25,7 +25,7 @@ for (const c of cases) {
   positive.push({
     name: c.name,
     appId: c.appId,
-    folder: c.folder,
+    project: c.project,
     deviceId: c.deviceId,
     ivHex: hex(c.iv),
     plaintextHex: hex(c.plaintext),
@@ -33,7 +33,7 @@ for (const c of cases) {
     keyInfoHex: hex(f.keyInfo(c)),
     additionalDataHex: hex(f.additionalData(c)),
     fileHex: hex(file),
-    path: `${c.folder ? c.folder + "/" : ""}devices/${c.deviceId}.bin`,
+    path: `${c.project ? c.project + "/" : ""}devices/${c.deviceId}.bin`,
   });
 }
 
@@ -41,10 +41,10 @@ for (const c of cases) {
 const base = positive[0];
 const baseFile = unhex(base.fileHex);
 const flip = (file, at) => { const o = Uint8Array.from(file); o[at] ^= 1; return o; };
-const ctx = { appId: base.appId, folder: base.folder, deviceId: base.deviceId };
+const ctx = { appId: base.appId, project: base.project, deviceId: base.deviceId };
 const negative = [
   { name: "wrong-secret", secret: "AAECAwQFBgcICQoLDA0ODg", ...ctx, fileHex: base.fileHex, expect: "undecryptable" },
-  { name: "wrong-folder (file moved to another folder)", secret, ...ctx, folder: "other", fileHex: base.fileHex, expect: "undecryptable" },
+  { name: "wrong-project (file moved to another project)", secret, ...ctx, project: "other", fileHex: base.fileHex, expect: "undecryptable" },
   { name: "wrong-app", secret, ...ctx, appId: "picr", fileHex: base.fileHex, expect: "undecryptable" },
   { name: "wrong-device (file swapped between devices)", secret, ...ctx, deviceId: "fedcba9876543210", fileHex: base.fileHex, expect: "undecryptable" },
   { name: "flipped-ciphertext-bit", secret, ...ctx, fileHex: hex(flip(baseFile, 20)), expect: "undecryptable" },
@@ -60,9 +60,9 @@ const negative = [
 
 // Context-encoding ambiguity: these two must produce different additional data.
 const ambiguity = {
-  note: "Length prefixes keep (appId, folder) pairs apart; these two contexts must not collide.",
-  a: { appId: "ab", folder: "c", deviceId: "0123456789abcdef", additionalDataHex: hex(f.additionalData({ appId: "ab", folder: "c", deviceId: "0123456789abcdef" })) },
-  b: { appId: "a", folder: "bc", deviceId: "0123456789abcdef", additionalDataHex: hex(f.additionalData({ appId: "a", folder: "bc", deviceId: "0123456789abcdef" })) },
+  note: "Length prefixes keep (appId, project) pairs apart; these two contexts must not collide.",
+  a: { appId: "ab", project: "c", deviceId: "0123456789abcdef", additionalDataHex: hex(f.additionalData({ appId: "ab", project: "c", deviceId: "0123456789abcdef" })) },
+  b: { appId: "a", project: "bc", deviceId: "0123456789abcdef", additionalDataHex: hex(f.additionalData({ appId: "a", project: "bc", deviceId: "0123456789abcdef" })) },
 };
 
 writeFileSync("test-vectors/v2.json", JSON.stringify({

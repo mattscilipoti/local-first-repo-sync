@@ -12,7 +12,7 @@ const v2 = load("v2.json");
 
 for (const p of v2.positive) {
   test(`v2 positive: ${p.name}`, async () => {
-    const ctx = { appId: p.appId, folder: p.folder, deviceId: p.deviceId };
+    const ctx = { appId: p.appId, project: p.project, deviceId: p.deviceId };
     assert.equal(hex(f.keyInfo(ctx)), p.keyInfoHex);
     assert.equal(hex(f.additionalData(ctx)), p.additionalDataHex);
     assert.equal(hex(await f.deriveKey(v2.secret, ctx)), p.keyHex);
@@ -21,13 +21,13 @@ for (const p of v2.positive) {
     const opened = await f.open({ secret: v2.secret, ...ctx, file: unhex(p.fileHex) });
     assert.equal(opened.outcome, "ok");
     assert.equal(hex(opened.plaintext), p.plaintextHex);
-    assert.equal(p.path, `${p.folder ? p.folder + "/" : ""}devices/${p.deviceId}.bin`);
+    assert.equal(p.path, `${p.project ? p.project + "/" : ""}devices/${p.deviceId}.bin`);
   });
 }
 
 for (const n of v2.negative) {
   test(`v2 negative: ${n.name}`, async () => {
-    const result = await f.open({ secret: n.secret, appId: n.appId, folder: n.folder, deviceId: n.deviceId, file: unhex(n.fileHex) });
+    const result = await f.open({ secret: n.secret, appId: n.appId, project: n.project, deviceId: n.deviceId, file: unhex(n.fileHex) });
     assert.equal(result.outcome, n.expect);
     assert.equal(result.plaintext, undefined);
   });
@@ -38,8 +38,8 @@ test("context encoding is unambiguous", () => {
 });
 
 test("a context outside the allowed forms is refused", async () => {
-  const ok = { secret: v2.secret, appId: "triplog", folder: "triplog", deviceId: "0123456789abcdef" };
-  for (const bad of [{ appId: "Triplog" }, { appId: "" }, { folder: "../x" }, { folder: "a//b" }, { folder: "/a" }, { deviceId: "XYZ" }, { secret: "short" }])
+  const ok = { secret: v2.secret, appId: "triplog", project: "triplog", deviceId: "0123456789abcdef" };
+  for (const bad of [{ appId: "Triplog" }, { appId: "" }, { project: "../x" }, { project: "a//b" }, { project: "/a" }, { deviceId: "XYZ" }, { secret: "short" }])
     await assert.rejects(f.deriveKey(bad.secret ?? ok.secret, { ...ok, ...bad }).then(() => f.checkContext({ ...ok, ...bad })));
 });
 
