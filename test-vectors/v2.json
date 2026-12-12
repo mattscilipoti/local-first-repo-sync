@@ -1,0 +1,194 @@
+{
+  "format": "local-first-repo-sync file format, version 2",
+  "secret": "AAECAwQFBgcICQoLDA0ODw",
+  "hkdfSalt": "local-first-repo-sync/v2",
+  "keyLabel": "local-first-repo-sync/v2/aes-256-gcm",
+  "positive": [
+    {
+      "name": "folder-and-app",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "ivHex": "000102030405060708090a0b",
+      "plaintextHex": "68656c6c6f2c20747269706c6f67",
+      "keyHex": "e4f323b779ce28077d7e4ff5d4850929a2c33c07230e7eaf7f69fdc665f89c95",
+      "keyInfoHex": "6c6f63616c2d66697273742d7265706f2d73796e632f76322f6165732d3235362d67636d0000000007747269706c6f6700000007747269706c6f67",
+      "additionalDataHex": "0200000007747269706c6f6700000007747269706c6f670000001030313233343536373839616263646566",
+      "fileHex": "02000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "path": "triplog/devices/0123456789abcdef.bin"
+    },
+    {
+      "name": "empty-folder-legacy-layout",
+      "appId": "squirrel-tracks",
+      "folder": "",
+      "deviceId": "fedcba9876543210",
+      "ivHex": "101112131415161718191a1b",
+      "plaintextHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bc",
+      "keyHex": "afca762c08289843757fb6556779b51635ab790f96c03a3bfee8a450b4db8087",
+      "keyInfoHex": "6c6f63616c2d66697273742d7265706f2d73796e632f76322f6165732d3235362d67636d000000000f737175697272656c2d747261636b7300000000",
+      "additionalDataHex": "020000000f737175697272656c2d747261636b73000000000000001066656463626139383736353433323130",
+      "fileHex": "02101112131415161718191a1b7828b3dfadc8e50900841c2e6eb3b2850c368aef678b6d9b511967a3e5f1d05f0a26ce0624f26fef5107df25debff36d2daec652d658b865353c0ef6743ac2284987f0b699b1db74dbff7b2a6e83f625",
+      "path": "devices/fedcba9876543210.bin"
+    },
+    {
+      "name": "nested-folder",
+      "appId": "picr",
+      "folder": "deliverd/picr",
+      "deviceId": "00000000000000ff",
+      "ivHex": "202122232425262728292a2b",
+      "plaintextHex": "7b22726f7773223a5b5d2c22746f6d6273746f6e6573223a5b5d7d",
+      "keyHex": "eb3c8b2155b052b9e2276f639ee3b73357f7cb3af989303430a4463941961f39",
+      "keyInfoHex": "6c6f63616c2d66697273742d7265706f2d73796e632f76322f6165732d3235362d67636d0000000004706963720000000d64656c69766572642f70696372",
+      "additionalDataHex": "0200000004706963720000000d64656c69766572642f706963720000001030303030303030303030303030306666",
+      "fileHex": "02202122232425262728292a2ba026c35a3e29f2e15133d7a5f4e4ec5669186a79152cbdada292922f14cc4688e1ad7318620fdfeb3b3db6",
+      "path": "deliverd/picr/devices/00000000000000ff.bin"
+    },
+    {
+      "name": "empty-state",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "ivHex": "303132333435363738393a3b",
+      "plaintextHex": "",
+      "keyHex": "e4f323b779ce28077d7e4ff5d4850929a2c33c07230e7eaf7f69fdc665f89c95",
+      "keyInfoHex": "6c6f63616c2d66697273742d7265706f2d73796e632f76322f6165732d3235362d67636d0000000007747269706c6f6700000007747269706c6f67",
+      "additionalDataHex": "0200000007747269706c6f6700000007747269706c6f670000001030313233343536373839616263646566",
+      "fileHex": "02303132333435363738393a3bc7b37d07ebd65b1e7c10d27201efa298",
+      "path": "triplog/devices/0123456789abcdef.bin"
+    }
+  ],
+  "negative": [
+    {
+      "name": "wrong-secret",
+      "secret": "AAECAwQFBgcICQoLDA0ODg",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "02000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "undecryptable"
+    },
+    {
+      "name": "wrong-folder (file moved to another folder)",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "other",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "02000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "undecryptable"
+    },
+    {
+      "name": "wrong-app",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "picr",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "02000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "undecryptable"
+    },
+    {
+      "name": "wrong-device (file swapped between devices)",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "fedcba9876543210",
+      "fileHex": "02000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "undecryptable"
+    },
+    {
+      "name": "flipped-ciphertext-bit",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "02000102030405060708090a0b528f797936b79c0cf60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "undecryptable"
+    },
+    {
+      "name": "flipped-iv-bit",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "02000103030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "undecryptable"
+    },
+    {
+      "name": "flipped-tag-bit",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "02000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea7",
+      "expect": "undecryptable"
+    },
+    {
+      "name": "truncated-below-minimum",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "02000102030405060708090a0b528f797936b79c0df60a1b650f35e6",
+      "expect": "malformed"
+    },
+    {
+      "name": "empty-file",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "",
+      "expect": "malformed"
+    },
+    {
+      "name": "version-0",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "00000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "malformed"
+    },
+    {
+      "name": "version-3-is-newer",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "03000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "newer"
+    },
+    {
+      "name": "version-255-is-newer",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "ff000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "newer"
+    },
+    {
+      "name": "version-byte-changed-to-1-is-legacy",
+      "secret": "AAECAwQFBgcICQoLDA0ODw",
+      "appId": "triplog",
+      "folder": "triplog",
+      "deviceId": "0123456789abcdef",
+      "fileHex": "01000102030405060708090a0b528f797936b79c0df60a1b650f35e630437107563d6246beee2e8d965ea6",
+      "expect": "legacy"
+    }
+  ],
+  "ambiguity": {
+    "note": "Length prefixes keep (appId, folder) pairs apart; these two contexts must not collide.",
+    "a": {
+      "appId": "ab",
+      "folder": "c",
+      "deviceId": "0123456789abcdef",
+      "additionalDataHex": "0200000002616200000001630000001030313233343536373839616263646566"
+    },
+    "b": {
+      "appId": "a",
+      "folder": "bc",
+      "deviceId": "0123456789abcdef",
+      "additionalDataHex": "0200000001610000000262630000001030313233343536373839616263646566"
+    }
+  }
+}

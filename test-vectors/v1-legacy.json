@@ -1,0 +1,8 @@
+{
+  "format": "legacy version 1 (Squirrel Tracks); readers only",
+  "secret": "AAECAwQFBgcICQoLDA0ODw",
+  "saltLabel": "squirrel-tracks-github-sync-v1",
+  "iterations": 200000,
+  "plaintextHex": "6c6567616379207374617465",
+  "fileHex": "01404142434445464748494a4b950a2651d54de48daa8f167ad4fffc4988d2afae453ad508ce6aa1e0"
+}
