@@ -24,8 +24,7 @@ These apply to every AI model and tool in this repo. Read [README.md](README.md)
   in devcontainer-kit is an older snapshot; do not use it. The notes describe Squirrel Tracks, the first
   implementation; where they and SPEC.md disagree on the wire format, SPEC.md wins.
 - **Ask before anything outward-facing:** pushing, publishing to npm, creating or renaming the GitHub repository,
-  changing its settings. The GitHub repository and the package are both `local-first-repo-sync`; this local folder
-  is still named `local-first-github-sync`.
+  changing its settings. The GitHub repository, the package and this folder are all named `local-first-repo-sync`.
 - **Scheduled checks cost no AI usage.** Use Dependabot and plain scripts, not scheduled AI runs.
 - **Explain why in comments**, for the owner. Name functions and scripts for what they do.
 - **Rules for AI are for every model:** write them here, not in a tool-specific file, unless the owner names a tool.
