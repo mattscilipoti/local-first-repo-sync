@@ -73,13 +73,13 @@ jobs:
           format: sarif
           output: trivy-image.sarif
       - name: Upload repository scan
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         if: always() && steps.scan_fs.outcome == 'success'
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
       - name: Upload base image scan
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         if: always() && steps.scan_image.outcome == 'success'
         with:
           sarif_file: trivy-image.sarif
