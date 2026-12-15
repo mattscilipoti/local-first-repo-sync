@@ -18,7 +18,7 @@
       "uid": "1000",
       "gid": "1000"
     },
-    "ghcr.io/devcontainers/features/node:1": {
+    "ghcr.io/devcontainers/features/node:2": {
       "version": "26"
     },
     "ghcr.io/devcontainers/features/github-cli:1": {}
