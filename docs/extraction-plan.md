@@ -1,0 +1,53 @@
+# Extraction plan (replaces Squirrel Tracks' `stage-2-extraction-plan.md` and its Stage 3)
+
+Written for: whoever (person or AI) builds the package. Source of the code: Squirrel Tracks at commit `3301357`.
+
+## Decision (owner, 2026-12-14)
+
+The package writes **format v2 from its first release**. There is one user, one browser and one phone, so we do not
+keep v1 readable and we do not do the two-phase rollout of SPEC §9. Existing data moves by **export, then import**:
+export from the current Squirrel Tracks app, publish nothing from v1 code, start a fresh v2 sync, import.
+
+Why this is safe enough: the only data at risk is the owner's own, and a local export (plaintext backup) is taken
+and checked before the old sync is switched off. The old v1 files stay in the old repository folder, untouched, as
+a fallback until the owner deletes them.
+
+## What this removes from the old plan
+
+- Golden v1 fixture, legacy names as option defaults, `legacyDir` and `pullLegacy()`, the empty-root-folder case.
+- SPEC §9, `test-vectors/v1-legacy.json`, `openLegacyV1`/`sealLegacyV1`, the `legacy` read outcome beyond
+  "unreadable". (A version byte of 1 is reported as `malformed`-like unknown, never overwritten, per R3.)
+- Link and recovery `/1` compatibility (`github=`, `local-first-recovery/1`, `folder`).
+- The "no behaviour change" rule. Behaviour changes where SPEC v2 says so.
+
+## What stays
+
+- SPEC v2 and its vectors are the authority. `reference/format.mjs` stays tiny and dependency-free.
+- Rules R1-R12 and the §9 acceptance list. Map the extracted tests to §9 and fill any gap (R7, R8 first).
+- Key per (repository, project): decided in SPEC §2.
+- Core and transport split, injected dependencies, injectable user-facing strings, no browser globals.
+- Consumer is Squirrel Tracks; its code is changed from its own repo, not from here.
+
+## Steps
+
+1. **Clean the spec. Done 2026-12-14.** §9 and the v1 vector are gone; the `/1` and `github=` notes are gone. The
+   key-check value (§4) and the rollback counter (§5, R11-R12) are in the spec, the reference code, the vectors and
+   the Python check. Regenerating the vectors is stable.
+2. **Port the code** from `3301357` (`github-sync.js`, `recovery.js`, `devices.cjs`, `fake-github.cjs` and their
+   tests) as ESM + CJS, then change it to v2: HKDF key, AAD, `appId` and `project` options, `repo=` link,
+   `/2` record. Keep the fake at the `fetch` level.
+3. **Transport split:** `GitHubTransport` with verify, list, read, write, remove, optional history.
+4. **Acceptance:** the §9 list as tests, run against the fake. Python check still passes.
+5. **CI and release:** `node --test` and `python3 test/verify_vectors.py` on Node 20 and 22, Dependabot, tag publishes
+   with provenance, `0.x`, README says experimental. Needs your approval first (outward-facing).
+6. **Public names** (`RepoSync`, `GitHubTransport`, error kinds): ask the owner before the first publish.
+7. **Squirrel Tracks swap** (its own session): replace the local copies, then run export, new sync, import. The owner
+   re-runs the real two-device sync on a throwaway repo first, since the fake cannot show empty-repo, history or
+   rate-limit behaviour.
+
+## Still open
+
+- Real-repository integration test: build before the first publish, since it is the only check of the unverified
+  items in SPEC §6.
+- Nothing in the format is open any more (the counter and key check were added in step 1). Items left in SPEC §11
+  (history pruning, rotation, device registry, state size) do not change the file layout.

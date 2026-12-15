@@ -14,12 +14,15 @@ for (const p of v2.positive) {
   test(`v2 positive: ${p.name}`, async () => {
     const ctx = { appId: p.appId, project: p.project, deviceId: p.deviceId };
     assert.equal(hex(f.keyInfo(ctx)), p.keyInfoHex);
-    assert.equal(hex(f.additionalData(ctx)), p.additionalDataHex);
+    assert.equal(hex(f.keyCheckInfo(ctx)), p.keyCheckInfoHex);
+    assert.equal(hex(await f.deriveKeyCheck(v2.secret, ctx)), p.keyCheckHex);
+    assert.equal(hex(f.additionalData({ ...ctx, keyCheck: unhex(p.keyCheckHex) })), p.additionalDataHex);
     assert.equal(hex(await f.deriveKey(v2.secret, ctx)), p.keyHex);
-    const file = await f.seal({ secret: v2.secret, ...ctx, plaintext: unhex(p.plaintextHex), iv: unhex(p.ivHex) });
+    const file = await f.seal({ secret: v2.secret, ...ctx, counter: p.counter, plaintext: unhex(p.plaintextHex), iv: unhex(p.ivHex) });
     assert.equal(hex(file), p.fileHex);
     const opened = await f.open({ secret: v2.secret, ...ctx, file: unhex(p.fileHex) });
     assert.equal(opened.outcome, "ok");
+    assert.equal(opened.counter, p.counter);
     assert.equal(hex(opened.plaintext), p.plaintextHex);
     assert.equal(p.path, `${p.project ? p.project + "/" : ""}devices/${p.deviceId}.bin`);
   });
@@ -43,10 +46,12 @@ test("a context outside the allowed forms is refused", async () => {
     await assert.rejects(f.deriveKey(bad.secret ?? ok.secret, { ...ok, ...bad }).then(() => f.checkContext({ ...ok, ...bad })));
 });
 
-test("legacy v1 vector reads with the legacy rules", async () => {
-  const v1 = load("v1-legacy.json");
-  const r = await f.openLegacyV1({ secret: v1.secret, saltLabel: v1.saltLabel, file: unhex(v1.fileHex) });
-  assert.equal(r.outcome, "ok");
-  assert.equal(hex(r.plaintext), v1.plaintextHex);
-  assert.equal((await f.openLegacyV1({ secret: v1.secret, saltLabel: "other", file: unhex(v1.fileHex) })).outcome, "undecryptable");
+test("a counter outside 0..2^53-1 is refused when sealing", async () => {
+  const ok = { secret: v2.secret, appId: "triplog", project: "triplog", deviceId: "0123456789abcdef", plaintext: new Uint8Array(0), iv: new Uint8Array(12) };
+  for (const counter of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN]) await assert.rejects(f.seal({ ...ok, counter }));
+});
+
+test("a file is only as small as the minimum for an empty state", () => {
+  assert.equal(f.MIN_FILE_BYTES, 41);
+  assert.equal(unhex(v2.positive.find((p) => p.name === "empty-state").fileHex).length, f.MIN_FILE_BYTES);
 });
