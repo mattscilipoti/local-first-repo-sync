@@ -13,23 +13,15 @@
  * Everything the browser provides is injected (Yjs, fetch, storage, crypto, visibility and online
  * hooks), so it runs in Node tests and in any app without touching globals.
  *
- * The GitHub calls are still inline here; step 3 of the extraction plan moves them into a transport.
+ * The host is behind a transport (src/transports/github.js); RepoSync never builds a URL itself.
  */
 import * as format from "./format.js";
-import { MESSAGES } from "./messages.js";
-import { DEVICE_FILE, devicesDir, validAppId, validProject, validRepo, validSecret, validToken } from "./names.js";
+import { RepoSyncError, textFor } from "./errors.js";
+import { devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "./names.js";
 import { parseRecord, RECORD_SCHEMA } from "./recovery.js";
+import { GitHubTransport } from "./transports/github.js";
 
-export class RepoSyncError extends Error {
-  /** code: a stable key from messages.js; kind: "api" | "network" | "input"; status: the HTTP status, or 0. */
-  constructor(code, message, { status = 0, kind = "api" } = {}) {
-    super(message);
-    this.name = "RepoSyncError";
-    this.code = code;
-    this.status = status;
-    this.kind = kind;
-  }
-}
+export { RepoSyncError };
 
 // The read outcomes (SPEC.md §5) that make a file unusable but are not "newer".
 const UNREADABLE = new Set(["wrong-key", "damaged", "malformed"]);
@@ -54,6 +46,7 @@ export class RepoSync {
     onWake = null,
     messages = {},
     origin = "repo-sync",
+    transport = (options) => new GitHubTransport(options),
   } = {}) {
     // appId is part of the key and the authenticated data (SPEC.md §2), so a missing or wrong one would
     // make every file unreadable. Refuse at construction rather than at the first sync.
@@ -77,7 +70,8 @@ export class RepoSync {
     this.now = now;
     this.isHidden = isHidden;
     this.onWake = onWake;
-    this.messages = { ...MESSAGES, ...messages };
+    this.text = textFor(messages);
+    this.makeTransport = transport; // ({ repo, token, fetch, text }) => a transport; GitHub by default
     this.origin = origin; // marks merges from the repository, so they are not pushed back (R8)
     this.listeners = [];
     this.running = false;
@@ -101,15 +95,21 @@ export class RepoSync {
     this.lastAttempt = null; // end of the latest round, successful or not
   }
 
-  // ── Text ─────────────────────────────────────────────────────────────────
-
-  text(code, details = {}) {
-    const message = this.messages[code] ?? code;
-    return typeof message === "function" ? message(details) : message;
-  }
+  // ── Text and transport ───────────────────────────────────────────────────
 
   fail(code, options = {}, details = {}) {
     return new RepoSyncError(code, this.text(code, details), options);
+  }
+
+  /** A transport for a repository and token. fetch is looked up on each call, so tests can swap it. */
+  transportFor(repo, token) {
+    return this.makeTransport({ repo, token, fetch: (...args) => this.fetch(...args), text: this.text });
+  }
+
+  /** The transport for the saved settings. */
+  transport() {
+    const { repo, token } = this.settings;
+    return this.transportFor(repo, token);
   }
 
   // ── Settings ─────────────────────────────────────────────────────────────
@@ -191,7 +191,7 @@ export class RepoSync {
             .replace(/^\/+|\/+$/g, "");
     if (!validProject(project)) throw this.fail("invalid-project", { kind: "input" });
     if (!validToken(token)) throw this.fail("invalid-token", { kind: "input" });
-    const info = await this.verify(repo, token);
+    const info = await this.transportFor(repo, token).verify();
     // The key belongs to one (repository, project) pair (SPEC.md §2): moving to another means a new
     // key, so that (say) a development repository never shares a key with the real one.
     const same = existing?.repo === repo && existing.project === project;
@@ -210,26 +210,10 @@ export class RepoSync {
     return info;
   }
 
-  async verify(repo, token) {
-    const response = await this.request("GET", `/repos/${repo}`, { token });
-    if (!response.ok) throw this.errorFor(response, "check the repository");
-    const info = await response.json();
-    if (info.permissions && info.permissions.push === false) throw this.fail("read-only-token");
-    return { private: info.private !== false };
-  }
-
   /** Does the project's devices directory hold any snapshot? */
   async hasDeviceFiles(repo, token, project) {
-    const files = await this.listSnapshots(repo, devicesDir(project), { token });
-    return files.length > 0;
-  }
-
-  /** The snapshot entries of a devices directory ([] when it does not exist), unconditionally. */
-  async listSnapshots(repo, dir, { token } = {}) {
-    const response = await this.request("GET", `/repos/${repo}/contents/${dir}`, { token });
-    if (response.status === 404) return [];
-    if (!response.ok) throw this.errorFor(response, "check the repository");
-    return (await response.json()).filter((file) => file.type === "file" && DEVICE_FILE.test(file.name));
+    const { files } = await this.transportFor(repo, token).list(devicesDir(project));
+    return snapshotsOf(files).length > 0;
   }
 
   /** The link another device opens (SPEC.md §7). It carries the repository and key, never the token or appId. */
@@ -364,61 +348,17 @@ export class RepoSync {
     return false; // an equal counter is not a rollback: two tabs can write the same value
   }
 
-  // ── GitHub API ───────────────────────────────────────────────────────────
-
-  async request(method, path, { token, body, etag, raw = false } = {}) {
-    const headers = {
-      Authorization: `Bearer ${token ?? this.settings?.token}`,
-      Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    };
-    if (etag) headers["If-None-Match"] = etag;
-    if (body) headers["Content-Type"] = "application/json";
-    try {
-      return await this.fetch(`https://api.github.com${path}`, {
-        method,
-        headers,
-        body: body ? JSON.stringify(body) : undefined,
-        cache: "no-store",
-      });
-    } catch {
-      throw this.fail("network", { kind: "network" });
-    }
-  }
-
-  errorFor(response, action) {
-    const status = response.status;
-    let code = "http";
-    if (status === 401) code = "token-rejected";
-    else if (status === 403) code = response.headers.get("X-RateLimit-Remaining") === "0" ? "rate-limited" : "forbidden";
-    else if (status === 404) code = "not-found";
-    return this.fail(code, { status }, { status, action });
-  }
-
-  static base64(bytes) {
-    let text = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(text);
-  }
-
   // ── Syncing ──────────────────────────────────────────────────────────────
 
   /** Read other devices' files and merge them into the document. True if anything changed. */
   async pull() {
-    const { repo, deviceId } = this.settings;
+    const { deviceId } = this.settings;
     const ownName = `${deviceId}.bin`;
-    const dir = `/repos/${repo}/contents/${this.dir}`;
-    const response = await this.request("GET", dir, { etag: this.etag });
-    if (response.status === 304) return false;
-    let files = [];
-    if (response.status === 404) {
-      this.etag = null; // nothing published yet
-    } else if (!response.ok) {
-      throw this.errorFor(response, "list the synced files");
-    } else {
-      this.etag = response.headers.get("ETag");
-      files = (await response.json()).filter((file) => file.type === "file" && DEVICE_FILE.test(file.name));
-    }
+    const transport = this.transport();
+    const listing = await transport.list(this.dir, { etag: this.etag });
+    if (listing.unchanged) return false;
+    this.etag = listing.etag; // null when nothing is published yet
+    const files = snapshotsOf(listing.files);
     const own = files.find((file) => file.name === ownName);
     this.ownSha = own?.sha || null;
     if (!own) this.dirty = true; // we have published nothing yet
@@ -437,9 +377,7 @@ export class RepoSync {
         else this.unreadable.set(file.name, skip.kind);
         continue;
       }
-      const content = await this.request("GET", `${dir}/${file.name}`, { raw: true });
-      if (!content.ok) throw this.errorFor(content, "download a synced file");
-      const result = await this.readFile(file.name, new Uint8Array(await content.arrayBuffer()));
+      const result = await this.readFile(file.name, await transport.read(this.dir, file.name));
       if (result.outcome !== "ok") {
         // newer: never read as ours, never overwritten. The others: kept and reported (R3).
         if (result.outcome === "newer") this.newer.add(file.name);
@@ -495,13 +433,14 @@ export class RepoSync {
   /** Publish this device's full state to its own file. */
   async push() {
     const settings = this.settings;
-    const { repo, deviceId } = settings;
+    const { deviceId } = settings;
     const name = `${deviceId}.bin`;
-    const path = `/repos/${repo}/contents/${this.dir}/${name}`;
+    const transport = this.transport();
     // R7: a device that created its secret lists again right before its first write, and stops if
     // another device has published meanwhile. It narrows the race; R6 is the real guard.
     if (settings.fresh && !this.ownSha) {
-      const others = (await this.listSnapshots(repo, this.dir)).filter((file) => file.name !== name);
+      const { files } = await transport.list(this.dir);
+      const others = snapshotsOf(files).filter((file) => file.name !== name);
       if (others.length) throw this.fail("repo-has-data");
     }
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -509,29 +448,31 @@ export class RepoSync {
       // R11: one more than the highest counter written or read from our own file (read in pull()).
       const counter = (this.counters()[deviceId] ?? 0) + 1;
       const content = await this.encrypt(this.Y.encodeStateAsUpdate(this.doc), counter);
-      const body = { message: `Sync from device ${deviceId.slice(0, 8)}`, content: RepoSync.base64(content) };
-      if (this.ownSha) body.sha = this.ownSha;
-      const response = await this.request("PUT", path, { body });
-      if (response.ok) {
-        const written = await response.json();
-        this.ownSha = written.content.sha;
-        this.known.set(name, this.ownSha);
-        this.noteCounter(deviceId, counter);
-        this.rollbacks.delete(name);
-        if (settings.fresh) this.save({ ...this.settings, fresh: false });
-        if (this.changeCount === seen) this.dirty = false;
-        this.replaceOwn = false;
-        this.lastPush = this.now();
-        return;
+      let written;
+      try {
+        written = await transport.write(this.dir, name, content, {
+          sha: this.ownSha, // omitted only when this device has no file yet (SPEC.md §6)
+          message: `Sync from device ${deviceId.slice(0, 8)}`,
+        });
+      } catch (error) {
+        // R4: our idea of the file's version was stale (another tab of this device wrote it). Merge
+        // what is there, then try once more; a second failure ends the round.
+        if (error.code === "conflict" && attempt === 0) {
+          this.etag = null;
+          await this.pull();
+          continue;
+        }
+        throw error;
       }
-      // R4: our idea of the file's version was stale (another tab of this device wrote it). Merge
-      // what is there, then try once more; a second failure ends the round.
-      if ((response.status === 409 || response.status === 422) && attempt === 0) {
-        this.etag = null;
-        await this.pull();
-        continue;
-      }
-      throw this.errorFor(response, "save your data");
+      this.ownSha = written.sha;
+      this.known.set(name, this.ownSha);
+      this.noteCounter(deviceId, counter);
+      this.rollbacks.delete(name);
+      if (settings.fresh) this.save({ ...this.settings, fresh: false });
+      if (this.changeCount === seen) this.dirty = false;
+      this.replaceOwn = false;
+      this.lastPush = this.now();
+      return;
     }
   }
 

@@ -42,7 +42,9 @@ a fallback until the owner deletes them.
    `port/3301357/` holds the unchanged originals as a baseline and is deleted once the port is committed.
    Squirrel Tracks' own `docs/stage-2-extraction-plan.md` (pushed 2026-12-15) is superseded by this file: the owner
    confirmed v2-only on 2026-12-15. Use it only for facts about the code.
-3. **Transport split:** `GitHubTransport` with verify, list, read, write, remove, optional history.
+3. **Transport split:** `GitHubTransport` with verify, list, read, write, remove, optional history. **Done 2026-12-15:**
+   `src/transports/github.js`; RepoSync and the CLI build no URLs. `RepoSync` takes a `transport` factory, and
+   `test/transport-contract.test.mjs` is the list a new host's transport must pass.
 4. **Acceptance:** the §9 list as tests, run against the fake. Python check still passes.
 5. **CI and release:** `node --test` and `python3 test/verify_vectors.py` on Node 22, 24 and 26 (every supported line), Dependabot, tag publishes
    with provenance, `0.x`, README says experimental. Needs your approval first (outward-facing).

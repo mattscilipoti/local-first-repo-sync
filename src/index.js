@@ -1,6 +1,8 @@
 // The package's public entry. The names here are working names: they become API at the first publish,
 // so the owner decides them before then (docs/extraction-plan.md, step 6).
-export { RepoSync, RepoSyncError } from "./repo-sync.js";
+export { RepoSync } from "./repo-sync.js";
+export { RepoSyncError } from "./errors.js";
+export { GitHubTransport } from "./transports/github.js";
 export { MESSAGES } from "./messages.js";
 export { browserHooks } from "./browser.js";
 export * from "./recovery.js";

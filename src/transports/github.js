@@ -1,0 +1,146 @@
+/**
+ * GitHubTransport: the GitHub REST "contents" API behind the operations the format needs (SPEC.md §6).
+ *
+ * A transport knows nothing about keys, devices or merging: it lists, reads, writes and removes files
+ * in a directory, and normalises the host's errors into RepoSyncError codes. Another host gets its own
+ * transport with the same methods, after its own checks (SPEC.md §6) and the contract test in
+ * test/transport-contract.test.mjs.
+ *
+ * Moved out of RepoSync and the devices CLI (step 3 of docs/extraction-plan.md); the HTTP calls,
+ * headers and status handling are the ones Squirrel Tracks used at commit 3301357.
+ */
+import { RepoSyncError, textFor } from "../errors.js";
+
+function base64(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+export class GitHubTransport {
+  static host = "github";
+
+  /**
+   * repo: "owner/name". token: a fine-grained token limited to that repository with "Contents: Read
+   * and write"; it is only ever sent to api.github.com. text: (code, details) => message, from the app.
+   */
+  constructor({ repo, token, fetch = (...args) => globalThis.fetch(...args), text = textFor() }) {
+    this.repo = repo;
+    this.token = token;
+    this.fetch = fetch;
+    this.text = text;
+  }
+
+  async request(method, path, { body, etag, raw = false } = {}) {
+    const headers = {
+      Authorization: `Bearer ${this.token}`,
+      Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+    if (etag) headers["If-None-Match"] = etag;
+    if (body) headers["Content-Type"] = "application/json";
+    try {
+      return await this.fetch(`https://api.github.com${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        cache: "no-store", // a cached listing would hide other devices' writes
+      });
+    } catch {
+      throw this.fail("network", { kind: "network" });
+    }
+  }
+
+  fail(code, options = {}, details = {}) {
+    return new RepoSyncError(code, this.text(code, details), options);
+  }
+
+  /** SPEC.md §6, Errors: 401 token rejected, 403 rate limit or missing permission, 404 missing or no access. */
+  errorFor(response, action) {
+    const status = response.status;
+    let code = "http";
+    if (status === 401) code = "token-rejected";
+    else if (status === 403) code = response.headers.get("X-RateLimit-Remaining") === "0" ? "rate-limited" : "forbidden";
+    else if (status === 404) code = "not-found";
+    return this.fail(code, { status }, { status, action });
+  }
+
+  contents(path, ref) {
+    return `/repos/${this.repo}/contents/${path}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`;
+  }
+
+  /** Check the repository and token. Refuses a token that cannot write. Resolves to { private }. */
+  async verify() {
+    const response = await this.request("GET", `/repos/${this.repo}`);
+    if (!response.ok) throw this.errorFor(response, "check the repository");
+    const info = await response.json();
+    if (info.permissions && info.permissions.push === false) throw this.fail("read-only-token");
+    return { private: info.private !== false };
+  }
+
+  /**
+   * The files in a directory: { files: [{ name, sha, size }], etag }, with files [] when the directory
+   * does not exist (nothing published yet). Given the etag of the last listing, resolves to
+   * { unchanged: true } if nothing changed, without downloading the list. ref reads the directory as of
+   * a commit (history); a listing at a ref is never conditional.
+   */
+  async list(dir, { etag, ref } = {}) {
+    const response = await this.request("GET", this.contents(dir, ref), { etag: ref ? undefined : etag });
+    if (response.status === 304) return { unchanged: true };
+    if (response.status === 404) return { files: [], etag: null };
+    if (!response.ok) throw this.errorFor(response, "list the synced files");
+    const files = (await response.json())
+      .filter((entry) => entry.type === "file")
+      .map(({ name, sha, size }) => ({ name, sha, size }));
+    return { files, etag: response.headers.get("ETag") };
+  }
+
+  /** A file's bytes, as of ref if given. */
+  async read(dir, name, { ref } = {}) {
+    const response = await this.request("GET", this.contents(`${dir}/${name}`, ref), { raw: true });
+    if (!response.ok) throw this.errorFor(response, "download a synced file");
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /**
+   * Create a file (no sha) or replace it (its current sha). Resolves to { sha } of the new version. A
+   * stale sha, or a missing one for a file that exists, throws code "conflict": the caller merges what
+   * is there and retries once (R4).
+   */
+  async write(dir, name, bytes, { sha, message }) {
+    const body = { message, content: base64(bytes) };
+    if (sha) body.sha = sha;
+    const response = await this.request("PUT", this.contents(`${dir}/${name}`), { body });
+    if (response.ok) return { sha: (await response.json()).content.sha };
+    if (response.status === 409 || response.status === 422) throw this.fail("conflict", { status: response.status });
+    throw this.errorFor(response, "save your data");
+  }
+
+  /** Delete a file at its current sha. */
+  async remove(dir, name, { sha, message }) {
+    const response = await this.request("DELETE", this.contents(`${dir}/${name}`), { body: { message, sha } });
+    if (!response.ok) throw this.errorFor(response, `delete ${name}`);
+  }
+
+  // ── History (optional for a transport; without it there is no "restore as of") ──
+
+  /** The sha of the last commit at or before a date, or null if there is none. */
+  async commitAt(date) {
+    const response = await this.request(
+      "GET",
+      `/repos/${this.repo}/commits?until=${encodeURIComponent(date.toISOString())}&per_page=1`,
+    );
+    if (!response.ok) throw this.errorFor(response, "look up that date");
+    return (await response.json())[0]?.sha ?? null;
+  }
+
+  /** When a file last changed (ISO 8601), or null if that cannot be found. Only informational. */
+  async lastChanged(dir, name) {
+    const response = await this.request(
+      "GET",
+      `/repos/${this.repo}/commits?path=${encodeURIComponent(`${dir}/${name}`)}&per_page=1`,
+    );
+    if (!response.ok) return null;
+    return (await response.json())[0]?.commit?.committer?.date || null;
+  }
+}

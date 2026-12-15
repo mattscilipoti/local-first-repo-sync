@@ -22,6 +22,7 @@ export const MESSAGES = {
   http: ({ status, action }) => `GitHub returned an error (${status}) while trying to ${action}.`,
   "read-only-token":
     'The token can read this repository but not write to it. Give it "Contents: Read and write".',
+  conflict: "The synced file changed on GitHub while this device was saving it. It will be merged and saved again.",
   unexpected: ({ detail }) => `Something went wrong while syncing: ${detail}`,
 
   // Joining (SPEC.md R5-R7)

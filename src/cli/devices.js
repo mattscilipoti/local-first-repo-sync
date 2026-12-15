@@ -16,12 +16,12 @@
 // unreadable: deleting it would destroy data this tool cannot see, so it needs --force like any other.
 
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import * as Y from "yjs";
-import { RepoSync } from "../repo-sync.js";
-import { DEVICE_FILE, validAppId, validProject, validRepo, validSecret, validToken } from "../names.js";
+import { open } from "../format.js";
+import { DEVICE_FILE, devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "../names.js";
 import { parseRecord, wrapBackup } from "../recovery.js";
+import { GitHubTransport } from "../transports/github.js";
 
 const USAGE = `Usage:
   local-first-repo-sync list    [owner/name] [--app <appId>]
@@ -108,51 +108,20 @@ export function parseLink(text) {
   return { repo, secret, project };
 }
 
-/**
- * A RepoSync used only for its API calls and decryption; it never syncs a document. Without a key the
- * app id and secret are placeholders: the client then only lists and deletes, and never decrypts.
- */
-function makeClient({ appId, repo, project, token, secret, fetch }) {
-  const items = new Map();
-  const storage = {
-    getItem: (key) => items.get(key) ?? null,
-    setItem: (key, value) => items.set(key, String(value)),
-    removeItem: (key) => items.delete(key),
-  };
-  const client = new RepoSync({
-    appId: appId || "unknown-app",
-    project,
-    Y: null,
-    doc: null,
-    storage,
-    fetch,
-    subtle: webcrypto.subtle,
-    randomBytes: (count) => webcrypto.getRandomValues(new Uint8Array(count)),
-    autoSchedule: false,
-  });
-  client.save({ repo, project, token, secret: secret || "x".repeat(22) });
-  return client;
+/** (name, bytes) => format.open's result for a device file, or null without a key (nothing can be checked). */
+function makeReader({ appId, project, secret }) {
+  if (!secret) return null;
+  // The AAD binds each file to the device it is named for, so the name gives the deviceId.
+  return (name, bytes) => open({ secret, appId, project, deviceId: name.slice(0, 16), file: bytes });
 }
 
-async function listDevices(client, repo, canCheck) {
-  const dir = `/repos/${repo}/contents/${client.dir}`;
-  const response = await client.request("GET", dir);
-  if (response.status === 404) return [];
-  if (!response.ok) throw client.errorFor(response, "list the device files");
-  const files = (await response.json()).filter((file) => file.type === "file" && DEVICE_FILE.test(file.name));
+async function listDevices(transport, dir, read) {
+  const { files } = await transport.list(dir);
   const devices = [];
-  for (const file of files) {
+  for (const file of snapshotsOf(files)) {
     const device = { name: file.name, sha: file.sha, size: file.size, date: null, outcome: null };
-    const commits = await client.request(
-      "GET",
-      `/repos/${repo}/commits?path=${encodeURIComponent(`${client.dir}/${file.name}`)}&per_page=1`,
-    );
-    if (commits.ok) device.date = (await commits.json())[0]?.commit?.committer?.date || null;
-    if (canCheck) {
-      const content = await client.request("GET", `${dir}/${file.name}`, { raw: true });
-      if (!content.ok) throw client.errorFor(content, "download a device file");
-      device.outcome = (await client.readFile(file.name, new Uint8Array(await content.arrayBuffer()))).outcome;
-    }
+    device.date = await transport.lastChanged(dir, file.name);
+    if (read) device.outcome = (await read(file.name, await transport.read(dir, file.name))).outcome;
     devices.push(device);
   }
   return devices;
@@ -166,8 +135,8 @@ function describe(device) {
 }
 
 /** Merge every readable device file (as of --at, if given) into one backup file. */
-async function recover({ client, repo, args, canCheck, appId, out }) {
-  if (!canCheck) {
+async function recover({ transport, dir, read, args, appId, out }) {
+  if (!read) {
     out("recover needs the key: use --record <recovery record>, or set REPO_SYNC_LINK and --app.");
     return 2;
   }
@@ -185,26 +154,18 @@ async function recover({ client, repo, args, canCheck, appId, out }) {
           out(`Do not understand the date "${at}".`);
           return 2;
         }
-        const response = await client.request(
-          "GET",
-          `/repos/${repo}/commits?until=${encodeURIComponent(until.toISOString())}&per_page=1`,
-        );
-        if (!response.ok) throw client.errorFor(response, "look up that date");
-        const commit = (await response.json())[0];
-        if (!commit) {
+        ref = await transport.commitAt(until);
+        if (!ref) {
           out(`There is no commit at or before ${at}. Nothing was written.`);
           return 1;
         }
-        ref = commit.sha;
       } else {
         ref = at;
       }
       out(`Using the repository as of ${at} (commit ${ref.slice(0, 8)}).`);
     }
-    const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
-    const dir = `/repos/${repo}/contents/${client.dir}`;
-    const listing = await client.request("GET", `${dir}${query}`);
-    if (listing.status === 404) {
+    const files = snapshotsOf((await transport.list(dir, { ref: ref || undefined })).files);
+    if (!files.length) {
       out(
         ref
           ? `There are no device files at ${at} (or that commit, branch or tag does not exist). Nothing was written.`
@@ -212,15 +173,11 @@ async function recover({ client, repo, args, canCheck, appId, out }) {
       );
       return 1;
     }
-    if (!listing.ok) throw client.errorFor(listing, "list the device files");
-    const files = (await listing.json()).filter((file) => file.type === "file" && DEVICE_FILE.test(file.name));
     const doc = new Y.Doc();
     let merged = 0;
     let skippedNewer = 0;
     for (const file of files) {
-      const content = await client.request("GET", `${dir}/${file.name}${query}`, { raw: true });
-      if (!content.ok) throw client.errorFor(content, "download a device file");
-      const result = await client.readFile(file.name, new Uint8Array(await content.arrayBuffer()));
+      const result = await read(file.name, await transport.read(dir, file.name, { ref: ref || undefined }));
       if (result.outcome === "newer") {
         out(`  skipped ${file.name} (written by a newer app version; update this tool)`);
         skippedNewer++;
@@ -321,14 +278,16 @@ export async function run({ argv, env = process.env, fetch = globalThis.fetch, s
     out(`"${project}" is not a valid project folder.`);
     return 2;
   }
-  const client = makeClient({ appId, repo, project, token, secret: link?.secret, fetch });
+  const transport = new GitHubTransport({ repo, token, fetch });
+  const dir = devicesDir(project);
+  const read = makeReader({ appId, project, secret: link?.secret });
 
-  if (args.command === "recover") return recover({ client, repo, args, canCheck, appId, out });
+  if (args.command === "recover") return recover({ transport, dir, read, args, appId, out });
 
   try {
-    const devices = await listDevices(client, repo, canCheck);
+    const devices = await listDevices(transport, dir, read);
     if (args.command === "list") {
-      out(`${repo}: ${devices.length} device file${devices.length === 1 ? "" : "s"} in ${client.dir}`);
+      out(`${repo}: ${devices.length} device file${devices.length === 1 ? "" : "s"} in ${dir}`);
       devices.forEach((device) => out(describe(device)));
       if (!canCheck && devices.length) out("\nSet REPO_SYNC_LINK (and --app) to see which files are readable.");
       return 0;
@@ -375,10 +334,7 @@ export async function run({ argv, env = process.env, fetch = globalThis.fetch, s
       }
     }
     for (const device of targets.values()) {
-      const response = await client.request("DELETE", `/repos/${repo}/contents/${client.dir}/${device.name}`, {
-        body: { message: `Remove device file ${device.name.slice(0, 8)}`, sha: device.sha },
-      });
-      if (!response.ok) throw client.errorFor(response, `delete ${device.name}`);
+      await transport.remove(dir, device.name, { sha: device.sha, message: `Remove device file ${device.name.slice(0, 8)}` });
       out(`  deleted ${device.name}`);
     }
     return 0;
