@@ -576,6 +576,10 @@ message})`, optional `history`/`readAt` (used by `recover --at`), and normalized
    Legacy mode keeps `ettGithubSync`, `ettGithubDeviceId`, the salt string and the folder `devices/`.
 5. **ESM and CJS.** Node 20 cannot `require()` ESM and the tests are `.cjs`: publish both from one source with
    an `exports` map, with no browser globals (inject the visibility/online hooks and the scheduler).
+   **Superseded 2026-12-15 (owner): ESM only.** Node 20 reached end of life on 2026-04-30, and Node 22.12+ can
+   `require()` an ESM package, so a CJS build would add a second output to test for no supported Node line. The
+   package needs Node >= 22.12; the tests are `.mjs`. The rest of this item stands: one `exports` map, no browser
+   globals.
 6. **A `recover` command** that downloads all device files, decrypts them with the recovery record, merges
    with Yjs and writes an `.ettbackup`; `--at <sha|date>` reads an older commit. This is the real "all browsers
    lost, repo survives" and "unwanted changes synced" path, and it is testable without a browser. It needs
