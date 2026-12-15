@@ -35,11 +35,11 @@ a fallback until the owner deletes them.
    the Python check. Regenerating the vectors is stable.
 2. **Port the code** from `3301357` (`github-sync.js`, `recovery.js`, `devices.cjs`, `fake-github.cjs` and their
    tests), then change it to v2: HKDF key, AAD, `appId` and `project` options, `repo=` link,
-   `/2` record. Keep the fake at the `fetch` level. **Ported 2026-12-15, not yet committed:** `src/repo-sync.js`,
+   `/2` record. Keep the fake at the `fetch` level. **Done 2026-12-15** (commit `7fd4874`): `src/repo-sync.js`,
    `src/recovery.js`, `src/cli/devices.js`, `src/testing/fake-github.js`, with tests in `test/`, including the §9
    items the old suite lacked (R7, R11-R12, outcomes, two apps in one repo, R10). ESM only, Node >= 22.12: Node 20
-   reached end of life on 2026-04-30 and 22.12+ can `require()` ESM, so the CJS build is dropped (owner to confirm).
-   `port/3301357/` holds the unchanged originals as a baseline and is deleted once the port is committed.
+   reached end of life on 2026-04-30 and 22.12+ can `require()` ESM, so the CJS build is dropped (owner
+   confirmed ESM-only on 2026-12-15). The `port/3301357/` baseline of unchanged originals was removed in the same commit.
    Squirrel Tracks' own `docs/stage-2-extraction-plan.md` (pushed 2026-12-15) is superseded by this file: the owner
    confirmed v2-only on 2026-12-15. Use it only for facts about the code.
 3. **Transport split:** `GitHubTransport` with verify, list, read, write, remove, optional history. **Done 2026-12-15:**
@@ -49,9 +49,14 @@ a fallback until the owner deletes them.
    titles name the §9 items and rules they cover, and `test/spec-coverage.test.mjs` fails when an item or rule in
    SPEC.md has no test. Mapping found R2, R6, R1 (across a busy history) and R3 for a damaged or malformed own
    file untested; those tests were added and checked by breaking the code they guard.
-5. **CI and release:** `node --test` and `python3 test/verify_vectors.py` on Node 22, 24 and 26 (every supported line), Dependabot, tag publishes
-   with provenance, `0.x`, README says experimental. Needs your approval first (outward-facing).
-6. **Public names** (`RepoSync`, `GitHubTransport`, error kinds): ask the owner before the first publish.
+5. **CI and release.** CI **done 2026-12-15** (commit `ef2dc01`): `node --test`, the vector regeneration check
+   and `python3 test/verify_vectors.py` on Node 22, 24 and 26 (every supported line), and Dependabot. Release
+   **not started**: tag publishes to npm with provenance, `0.x`, README says experimental. Needs the owner's
+   approval first (outward-facing). Not needed for step 7: Squirrel Tracks can depend on this repository as a git
+   or local-folder dependency.
+6. **Public names. Done 2026-12-15** (commit `f182402`): reviewed with the owner against the naming rule now in
+   AGENTS.md (background in `docs/design-notes.md` §13), including the stored names. Internals became `#private`
+   in `2ad035e`, with `hasUnpublishedChanges`, `unusableFiles()` and `isRunning()` as the public views.
 7. **Squirrel Tracks swap** (its own session): replace the local copies, then run export, new sync, import.
    What changes for it, beyond the v2 format: `GitHubSync` is `RepoSync` with a required `appId`
    (`squirrel-tracks`); `autoSchedule` is `backgroundSync`; the visibility and online hooks come from
@@ -64,18 +69,25 @@ a fallback until the owner deletes them.
    `ETTBACKUP1` exports import with `unwrapBackup(bytes, { headers: ["ETTBACKUP1\n", BACKUP_HEADER] })`. Storage
    keys are new (`squirrel-tracks:sync-connection`, `:device-id`, `:highest-counters`, `:recovery-reminder`), which is
    right for a fresh v2 sync: the old `ettGithubSync` settings are left alone. The CLI is `local-first-repo-sync`
-   with `--app squirrel-tracks` and `REPO_SYNC_LINK`. The owner
-   re-runs the real two-device sync on a throwaway repo first, since the fake cannot show empty-repo, history or
-   rate-limit behaviour.
+   with `--app squirrel-tracks` and `REPO_SYNC_LINK`. Downloads go by blob sha (design notes §20), which fixes
+   Squirrel Tracks' download bug as part of the swap. Before switching, the owner runs `npm run test:github` here
+   and a real two-device sync of Squirrel Tracks on a throwaway repository: the fake cannot show empty-repository
+   or rate-limit behaviour.
 
 ## Still open
 
-- **Squirrel Tracks has a live download bug, independent of the port.** Its download uses the contents API with
-  the raw media type, which GitHub serves converted to UTF-8 when a file has no zero byte (found 2026-12-15 by the
-  real-GitHub test; SPEC.md §6, Download). Small snapshots usually have no zero byte, so its devices can report
-  other devices' files as wrong-key, newer or damaged. The fix is the one in `GitHubTransport.read`: download by
-  sha from `GET /repos/{repo}/git/blobs/{sha}`, decode the base64, and check the bytes against the sha. Squirrel
-  Tracks should take it in its own repository now, before the port.
+- **Squirrel Tracks has a live download bug; fixed by the swap, not before (owner, 2026-12-15).** Its download
+  uses the contents API with the raw media type, which GitHub serves converted to UTF-8 when a file has no zero
+  byte (found 2026-12-15 by the real-GitHub test; SPEC.md §6, Download; design notes §20). Small snapshots usually
+  have no zero byte, so its devices can report other devices' files as wrong-key, newer or damaged. The owner
+  chose to wait for step 7 rather than patch it separately, because the app is rarely used and the swap starts a
+  fresh v2 sync anyway. Until then:
+  - Nothing is lost: GitHub stores the files correctly, and each device keeps its own data locally. Only
+    downloads are garbled, mostly while states are small.
+  - Do not act on the app's advice for those reports (deleting another device's file, replacing this device's
+    own file). It would discard a good copy because of a download problem.
+  - If the swap is delayed for long, the fix is small and can be taken alone: download by sha from
+    `GET /repos/{repo}/git/blobs/{sha}`, decode the base64, and check the bytes against the sha.
 - Real-repository integration test: **done 2026-12-15.** Its first run found the download bug above; after the
   fix all three tests passed against a private GitHub repository.
   `test/real-github.test.mjs` runs the transport checks, history by date, a two-device sync, a third device under
