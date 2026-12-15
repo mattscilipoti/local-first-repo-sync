@@ -416,6 +416,9 @@ export class RepoSync {
         else this.#unreadable.set(file.name, skip.kind);
         continue;
       }
+      // read() takes the listing entry and downloads by its sha, never by path: GitHub's contents API serves
+      // a file with no zero byte converted to UTF-8, which turned small snapshots into "wrong-key" or "newer"
+      // (docs/design-notes.md §20). A host that changes bytes shows as an error from read(), not as an outcome.
       const result = await this.#openSnapshot(file.name, await transport.read(this.dir, file));
       if (result.outcome !== "ok") {
         // newer: never read as ours, never overwritten. The others: kept and reported (R3).

@@ -663,3 +663,51 @@ should filter or redact those spans.
 every host call without touching the core), `sync()` as one round with a clear start and end (one span per round),
 and the stable codes on errors and `status()`. If it is added, depend only on `@opentelemetry/api` as an optional
 peer dependency, behind its own export, so apps that do not use it pay nothing.
+
+## 20. GitHub served small snapshots converted to UTF-8 (found 2026-12-15)
+
+**What happened.** The first run of `test/real-github.test.mjs` against a private repository failed all three
+tests, although the same code passed against the fake. A second device did not see the first device's data,
+reported the first device's file as `newer`, and wrote a file the first device then rejected as `wrong-key`, with
+both devices holding the same secret.
+
+**How it was found.** Two scripts, kept in `scripts/` so the check can be repeated (each needs
+`REPO_SYNC_TEST_REPO` and `REPO_SYNC_TEST_TOKEN`, prints neither secrets nor the token, and deletes its files):
+
+- `scripts/probe-github-requests.mjs` logs every request. It ruled out the first guess, that listings lag behind
+  writes: every write was visible in the next listing and download within about 150 ms. It showed instead that a
+  second device's file was 67 bytes where the fake makes 43, so bytes were changing between devices.
+- `scripts/probe-github-bytes.mjs` compares what was sent, what GitHub stored and what each download returns. A
+  file of all 256 byte values came back exactly. A 43-byte sealed file was stored exactly (`size: 43`) but served
+  as 60 bytes by every form of the contents API, raw and JSON alike: `0x96` came back as `e2 80 93`, the UTF-8
+  for Windows-1252's en dash.
+
+**The cause.** GitHub's contents API treats a file with no zero byte as text, guesses its encoding, and serves it
+converted to UTF-8. The 256-value file has a zero byte, so it was left alone. An encrypted file of a few dozen
+bytes has no zero byte most of the time (about 85% at 43 bytes); a large one almost always has one. So small
+states, such as a new device's first file, were corrupted in transit and large ones were not. The `newer` report
+fits a guess other than Windows-1252 changing the first byte as well; that part is inferred, not observed.
+
+**The fix.** Download from the git blobs API by the `sha` the listing gives (`GET /repos/{repo}/git/blobs/{sha}`,
+base64 `content`), and check the bytes against the sha, which is git's hash of them (SHA-1 of `blob <size>\0`
+then the bytes). A host that changes bytes then shows as an error, not as a file that looks damaged or written
+under another key. SPEC.md §6 now says this; the wire format did not change.
+
+**Guards against a return.** The fake uses real blob ids, serves blobs, and converts contents-API downloads the way
+GitHub does, so reading through the contents API again fails 28 ordinary tests. The contract test and the
+real-GitHub test use bytes with no zero byte; the real-GitHub test's first payload contained `0x00`, which is
+why it could not have caught this on its own.
+
+**Lessons.**
+
+- A fake encodes what we believe about the host. Check that belief against the real host, with data shaped like
+  real data, before relying on the fake.
+- Test binary round trips with bytes that have no zero byte as well as with all byte values: the two behave
+  differently on hosts that sniff for text.
+- Where the host names content by hash, check downloads against it. It turns silent corruption into an error.
+
+**Still open.** In the first failed run, a listing straight after a write was empty once. The probe did not
+reproduce it and the fixed test passed, so it is not explained. If it recurs, run the requests probe.
+
+**Consumers.** Squirrel Tracks downloads through the contents API with the raw media type and has this bug now;
+`docs/extraction-plan.md` describes its fix.

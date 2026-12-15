@@ -121,7 +121,8 @@ export class GitHubTransport {
    * encoding for a file with no zero byte, and serves it converted to UTF-8, in both its raw and its JSON
    * forms. A 43-byte snapshot came back as 60 bytes (0x96 as e2 80 93, Windows-1252's en dash). An
    * encrypted file of a few dozen bytes has no zero byte most of the time, so small states were read as
-   * wrong-key, newer or damaged. The git blobs API serves the stored blob as base64.
+   * wrong-key, newer or damaged. The git blobs API serves the stored blob as base64. The full account, and
+   * the scripts that found it, are in docs/design-notes.md §20.
    */
   async read(dir, { name, sha }) {
     const response = await this.request("GET", `/repos/${this.repo}/git/blobs/${sha}`);

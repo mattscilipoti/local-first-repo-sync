@@ -1,1 +1,3 @@
 node_modules/
+# Output of npm run test:github and the scripts/probe-github-*.mjs diagnostics; rerun to recreate.
+*.log

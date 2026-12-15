@@ -121,6 +121,7 @@ async function listDevices(transport, dir, read) {
   for (const file of snapshotsOf(files)) {
     const device = { name: file.name, sha: file.sha, size: file.size, date: null, outcome: null };
     device.date = await transport.lastChanged(dir, file.name);
+    // By the listing entry's sha, never by path (docs/design-notes.md §20), so the outcome is the file's own.
     if (read) device.outcome = (await read(file.name, await transport.read(dir, file))).outcome;
     devices.push(device);
   }
@@ -177,6 +178,8 @@ async function recover({ transport, dir, read, args, appId, out }) {
     let merged = 0;
     let skippedNewer = 0;
     for (const file of files) {
+      // file comes from the listing at ref, and its sha names those exact bytes, so read() needs no ref.
+      // Never by path: the contents API serves some files converted to UTF-8 (docs/design-notes.md §20).
       const result = await read(file.name, await transport.read(dir, file));
       if (result.outcome === "newer") {
         out(`  skipped ${file.name} (written by a newer app version; update this tool)`);
