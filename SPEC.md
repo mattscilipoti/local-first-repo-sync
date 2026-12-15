@@ -185,8 +185,11 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
 - **List**: `GET /repos/{repo}/contents/{dir}` where `dir` is `<project>/devices` (or `devices`), sending the last
   `ETag` as `If-None-Match`. `304` means nothing changed and nothing is downloaded. `404` means nothing is
   published yet. Each entry has a `sha`.
-- **Download**: `GET` the file with `Accept: application/vnd.github.raw+json`. Skip a file whose `sha` was already
-  merged or written by this device.
+- **Download**: `GET /repos/{repo}/git/blobs/{sha}` with the `sha` from the listing, and decode its base64
+  `content`. Do not download through the contents API: it serves a file that has no zero byte as text, converted
+  from a guessed encoding to UTF-8, in its raw and its JSON forms alike (found 2026-12-15; most small snapshots
+  have no zero byte). The `sha` is git's blob id, SHA-1 of `blob <size>\0` followed by the bytes; a reader SHOULD
+  check the downloaded bytes against it. Skip a file whose `sha` was already merged or written by this device.
 - **Write own file**: `PUT /repos/{repo}/contents/{dir}/{deviceId}.bin` with JSON `{message, content (base64),
   sha}`; `sha` is the file's current sha and is omitted only when this device has no file yet. Commit message:
   `Sync from device <first 8 hex digits of deviceId>`. On `409` or `422` (the sha was stale, for example another
@@ -203,14 +206,15 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
   network returns; a poll of about a minute and a write delay of about ten seconds are what the first app uses.
 - **Unusable files**: remember a file found `wrong-key`, `damaged`, `malformed` or `newer` by its `sha`, report it, and do
   not download it again until its `sha` changes. Otherwise every poll refetches the same bad file.
-- **History** (optional): to read a state as of an older date or commit, list and read with the contents API's `ref`
-  parameter. A transport without history cannot support "restore as of" recovery.
+- **History** (optional): to read a state as of an older date or commit, list with the contents API's `ref`
+  parameter, then download each file by its `sha` as above. A transport without history cannot support "restore as of" recovery.
 - **Errors**: `401` token rejected; `403` with `X-RateLimit-Remaining: 0` rate limit, otherwise missing
   permission; `404` repository missing or no access; a network failure is "offline", not an error to alarm on.
 
-Other git hosts are assumed to be similar and are out of scope until each is checked. Behaviour on a completely
-empty repository, with states above about 1 MB, under sustained rate limiting and with expiring tokens is
-**unverified** (carried over from the Squirrel Tracks notes).
+Other git hosts are assumed to be similar and are out of scope until each is checked.
+`test/real-github.test.mjs` checked the calls above against GitHub on 2026-12-15, including a state of about
+1.5 MB. Behaviour on a completely empty repository, with states much above that, under sustained rate limiting
+and with expiring tokens is **unverified**.
 
 ## 7. Link
 

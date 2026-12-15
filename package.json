@@ -20,6 +20,7 @@
   ],
   "scripts": {
     "test": "node --test && python3 test/verify_vectors.py",
+    "test:github": "node --test test/real-github.test.mjs",
     "vectors": "node scripts/generate-vectors.mjs"
   },
   "bin": {

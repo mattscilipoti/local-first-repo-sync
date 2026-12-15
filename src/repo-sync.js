@@ -416,7 +416,7 @@ export class RepoSync {
         else this.#unreadable.set(file.name, skip.kind);
         continue;
       }
-      const result = await this.#openSnapshot(file.name, await transport.read(this.dir, file.name));
+      const result = await this.#openSnapshot(file.name, await transport.read(this.dir, file));
       if (result.outcome !== "ok") {
         // newer: never read as ours, never overwritten. The others: kept and reported (R3).
         if (result.outcome === "newer") this.#newer.add(file.name);

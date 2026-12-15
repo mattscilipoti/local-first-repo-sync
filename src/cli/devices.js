@@ -121,7 +121,7 @@ async function listDevices(transport, dir, read) {
   for (const file of snapshotsOf(files)) {
     const device = { name: file.name, sha: file.sha, size: file.size, date: null, outcome: null };
     device.date = await transport.lastChanged(dir, file.name);
-    if (read) device.outcome = (await read(file.name, await transport.read(dir, file.name))).outcome;
+    if (read) device.outcome = (await read(file.name, await transport.read(dir, file))).outcome;
     devices.push(device);
   }
   return devices;
@@ -177,7 +177,7 @@ async function recover({ transport, dir, read, args, appId, out }) {
     let merged = 0;
     let skippedNewer = 0;
     for (const file of files) {
-      const result = await read(file.name, await transport.read(dir, file.name, { ref: ref || undefined }));
+      const result = await read(file.name, await transport.read(dir, file));
       if (result.outcome === "newer") {
         out(`  skipped ${file.name} (written by a newer app version; update this tool)`);
         skippedNewer++;

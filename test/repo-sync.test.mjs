@@ -116,13 +116,13 @@ test("an idle round downloads nothing and writes nothing (§9.3, R8)", async () 
   a.set("writing");
   await a.sync.connect({ repo: REPO, token: TOKEN });
   const puts = github.count("PUT", /./);
-  const downloads = github.calls.filter((c) => c.raw).length;
+  const downloads = github.calls.filter((c) => c.download).length;
   github.calls.length = 0;
   await a.sync.sync();
   await a.sync.sync();
   assert.equal(github.count("PUT", /./), 0);
   assert.equal(puts, 1);
-  assert.equal(github.calls.filter((c) => c.raw).length, 0);
+  assert.equal(github.calls.filter((c) => c.download).length, 0);
   assert.equal(downloads, 0, "our own file was never downloaded");
   assert.equal(github.calls[1].etag, '"v1"', "later checks are conditional");
 });
@@ -497,9 +497,9 @@ test("a file already found unusable is reported but not downloaded again", async
   const file = github.files.get(name);
   file.bytes = Uint8Array.from(file.bytes);
   file.bytes[0] = 3; // written by a newer format version
-  file.sha = "newer-sha";
   github.version++;
-  const downloads = () => github.calls.filter((c) => c.raw && c.path.endsWith(`/${name}`)).length;
+  // Only A's file is downloaded by B (B never downloads its own), so every blob fetch here is A's.
+  const downloads = () => github.calls.filter((c) => c.download).length;
 
   const before = downloads(); // B fetched the good version while joining
   await b.sync.sync();
@@ -514,7 +514,8 @@ test("a file already found unusable is reported but not downloaded again", async
   assert.equal(downloads(), first, "not fetched again");
   assert.equal(isNewer(), true, "still reported");
 
-  file.sha = "newer-sha-2"; // a new version of the file is looked at again
+  file.bytes = Uint8Array.from(file.bytes);
+  file.bytes[file.bytes.length - 1] ^= 1; // a new version of the file (new bytes, so a new sha) is looked at again
   github.version++;
   await b.sync.sync();
   assert.equal(downloads(), first + 1);
@@ -760,10 +761,18 @@ test("a lower counter is reported as a rollback without lowering the remembered 
   await b.sync.sync();
   assert.equal(b.sync.status().state, "ok", "healthy again once a higher counter appears");
 
-  // Equal is not a rollback: a copy of the current file under a new sha reads fine.
-  github.files.set(aName, { ...github.files.get(aName), sha: "same-counter" });
+  // Equal is not a rollback: the same state and counter sealed again (a new IV, so new bytes and a new
+  // sha, as when a write is retried) reads fine.
+  const { secret, project } = a.sync.settings;
+  const deviceId = aName.slice(0, 16);
+  const current = await format.open({ secret, appId: APP, project, deviceId, file: new Uint8Array(github.files.get(aName).bytes) });
+  const iv = crypto.getRandomValues(new Uint8Array(format.IV_BYTES));
+  const resealed = await format.seal({ secret, appId: APP, project, deviceId, counter: current.counter, plaintext: current.plaintext, iv });
+  github.files.set(aName, { bytes: resealed });
   github.version++;
+  const downloadsBefore = github.calls.filter((c) => c.download).length;
   await b.sync.sync();
+  assert.equal(github.calls.filter((c) => c.download).length, downloadsBefore + 1, "the new version was read");
   assert.equal(b.sync.status().state, "ok");
 });
 

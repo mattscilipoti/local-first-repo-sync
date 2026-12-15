@@ -1,5 +1,6 @@
 /**
- * GitHubTransport: the GitHub REST "contents" API behind the operations the format needs (SPEC.md §6).
+ * GitHubTransport: GitHub's REST API behind the operations the format needs (SPEC.md §6): the contents API
+ * to list, write and remove, and the git blobs API to download (see read() for why).
  *
  * A transport knows nothing about keys, devices or merging: it lists, reads, writes and removes files
  * in a directory, and normalises the host's errors into RepoSyncError codes. Another host gets its own
@@ -7,7 +8,7 @@
  * test/transport-contract.test.mjs.
  *
  * Moved out of RepoSync and the devices CLI (step 3 of docs/extraction-plan.md); the HTTP calls,
- * headers and status handling are the ones Squirrel Tracks used at commit 3301357.
+ * headers and status handling are the ones Squirrel Tracks used at commit 3301357, except the download.
  */
 import { RepoSyncError, textFor } from "../errors.js";
 
@@ -15,6 +16,23 @@ function base64(bytes) {
   let text = "";
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(text);
+}
+
+function fromBase64(text) {
+  const binary = atob(String(text).replace(/\s/g, "")); // GitHub wraps base64 at 60 characters
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** git's object id for a blob: SHA-1 of "blob <size>\0" followed by the bytes. */
+export async function gitBlobSha(bytes, subtle = globalThis.crypto.subtle) {
+  const header = new TextEncoder().encode(`blob ${bytes.length}\0`);
+  const all = new Uint8Array(header.length + bytes.length);
+  all.set(header);
+  all.set(bytes, header.length);
+  const digest = new Uint8Array(await subtle.digest("SHA-1", all));
+  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export class GitHubTransport {
@@ -31,10 +49,10 @@ export class GitHubTransport {
     this.text = text;
   }
 
-  async request(method, path, { body, etag, raw = false } = {}) {
+  async request(method, path, { body, etag } = {}) {
     const headers = {
       Authorization: `Bearer ${this.token}`,
-      Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+      Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     if (etag) headers["If-None-Match"] = etag;
@@ -95,11 +113,26 @@ export class GitHubTransport {
     return { files, etag: response.headers.get("ETag") };
   }
 
-  /** A file's bytes, as of ref if given. */
-  async read(dir, name, { ref } = {}) {
-    const response = await this.request("GET", this.contents(`${dir}/${name}`, ref), { raw: true });
+  /**
+   * A file's bytes. file is an entry from list() ({ name, sha }), at any ref: a sha names exact bytes, so
+   * a read needs no ref.
+   *
+   * Not through the contents API: on 2026-12-15 test/real-github.test.mjs found that it guesses a text
+   * encoding for a file with no zero byte, and serves it converted to UTF-8, in both its raw and its JSON
+   * forms. A 43-byte snapshot came back as 60 bytes (0x96 as e2 80 93, Windows-1252's en dash). An
+   * encrypted file of a few dozen bytes has no zero byte most of the time, so small states were read as
+   * wrong-key, newer or damaged. The git blobs API serves the stored blob as base64.
+   */
+  async read(dir, { name, sha }) {
+    const response = await this.request("GET", `/repos/${this.repo}/git/blobs/${sha}`);
     if (!response.ok) throw this.errorFor(response, "download a synced file");
-    return new Uint8Array(await response.arrayBuffer());
+    const blob = await response.json();
+    if (blob.encoding !== "base64") throw this.fail("unexpected", {}, { detail: `blob encoding ${blob.encoding}` });
+    const bytes = fromBase64(blob.content);
+    // The sha is git's hash of the bytes, so check it: if the host ever changes bytes again, that shows
+    // as an error here, not as a file that looks damaged or written under another key.
+    if ((await gitBlobSha(bytes)) !== sha) throw this.fail("unexpected", {}, { detail: `${dir}/${name} did not match its sha` });
+    return bytes;
   }
 
   /**

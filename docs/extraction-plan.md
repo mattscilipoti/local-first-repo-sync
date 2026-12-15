@@ -70,7 +70,19 @@ a fallback until the owner deletes them.
 
 ## Still open
 
-- Real-repository integration test: build before the first publish, since it is the only check of the unverified
-  items in SPEC §6.
+- **Squirrel Tracks has a live download bug, independent of the port.** Its download uses the contents API with
+  the raw media type, which GitHub serves converted to UTF-8 when a file has no zero byte (found 2026-12-15 by the
+  real-GitHub test; SPEC.md §6, Download). Small snapshots usually have no zero byte, so its devices can report
+  other devices' files as wrong-key, newer or damaged. The fix is the one in `GitHubTransport.read`: download by
+  sha from `GET /repos/{repo}/git/blobs/{sha}`, decode the base64, and check the bytes against the sha. Squirrel
+  Tracks should take it in its own repository now, before the port.
+- Real-repository integration test: **done 2026-12-15.** Its first run found the download bug above; after the
+  fix all three tests passed against a private GitHub repository.
+  `test/real-github.test.mjs` runs the transport checks, history by date, a two-device sync, a third device under
+  another key, and a state above 1 MB against a private repository kept for testing (`npm run test:github`, with
+  `REPO_SYNC_TEST_REPO` and `REPO_SYNC_TEST_TOKEN`; skipped in `node --test` and CI). The fake now converts
+  contents-API downloads the way GitHub does, so the ordinary tests catch a return to that API. Still
+  unverified: a completely empty repository (the test cannot create one), sustained rate limiting and expiring
+  tokens.
 - Nothing in the format is open any more (the counter and key check were added in step 1). Items left in SPEC §11
   (history pruning, rotation, device registry, state size) do not change the file layout.
