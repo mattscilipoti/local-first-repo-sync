@@ -57,4 +57,10 @@ if [ -n "$(pinned lighthouse)" ]; then
   compare lighthouse lighthouse "$(pinned lighthouse)" "$newest_lighthouse"
 fi
 
+# Project-specific: the linters the Dockerfile downloads from GitHub releases. Dependabot does not see
+# those downloads, so this is what reports a new release.
+newest_github_release() { curl -fsS "https://api.github.com/repos/$1/releases/latest" | jq -er '.tag_name | ltrimstr("v")'; }
+[ -z "$(pinned actionlint)" ] || compare actionlint actionlint "$(pinned actionlint)" "$(newest_github_release rhysd/actionlint)"
+[ -z "$(pinned shellcheck)" ] || compare shellcheck shellcheck "$(pinned shellcheck)" "$(newest_github_release koalaman/shellcheck)"
+
 exit "$behind"

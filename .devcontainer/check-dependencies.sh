@@ -19,4 +19,8 @@ show_version 'jq' jq --version
 show_version 'python3' python3 --version
 show_version 'python3 cryptography' python3 -c 'import cryptography; print(cryptography.__version__)'
 
+# Lints .github/workflows (npm run lint:workflows); shellcheck is what actionlint uses for `run:` steps.
+show_version 'actionlint' actionlint -version
+show_version 'shellcheck' sh -c 'shellcheck --version | sed -n 2p'
+
 printf '\nAll dependency checks passed.\n'
