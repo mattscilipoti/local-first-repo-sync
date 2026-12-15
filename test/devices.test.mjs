@@ -27,11 +27,10 @@ async function scenario() {
   const b = device(github);
   b.sync.joinFromLink(link.slice(link.indexOf("#")));
   await b.sync.connect({ repo: REPO, token: TOKEN });
-  // The stray device has a different key; connect() would refuse (R5), so it joins by its own link.
+  // The stray device has a different key: it joins by its own link first, so connect() keeps that key.
   const stray = device(github);
   stray.sync.joinFromLink(linkFor(SECRET_Z));
-  stray.sync.save({ ...stray.sync.settings, token: TOKEN });
-  await stray.sync.sync();
+  await stray.sync.connect({ repo: REPO, token: TOKEN }); // same repository and project, so R5 does not apply
   return { github, link, names: [...github.files.keys()] };
 }
 

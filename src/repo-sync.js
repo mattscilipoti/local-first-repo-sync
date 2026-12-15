@@ -31,6 +31,43 @@ export class RepoSync {
   static POLL_MS = 60000;
   static Error = RepoSyncError;
 
+  // Everything below is private (#): only the methods documented as API are public, so an app cannot
+  // come to depend on internal state. Tests check behaviour through the API and the fake repository.
+  #defaultProject;
+  #keys;
+  #Y;
+  #doc;
+  #storage;
+  #fetch;
+  #randomBytes;
+  #subtle;
+  #backgroundSync;
+  #now;
+  #isHidden;
+  #subscribeToWake;
+  #text;
+  #makeTransport;
+  #repositoryOrigin;
+  #listeners;
+  #running;
+  #busy;
+  #again;
+  #dirty;
+  #changeCount;
+  #etag;
+  #ownSha;
+  #known;
+  #unreadable;
+  #newer;
+  #skipped;
+  #rollbacks;
+  #replaceOwn;
+  #error;
+  #pushTimer;
+  #interval;
+  #unsubscribeWake;
+  #onUpdate;
+
   constructor({
     appId,
     project,
@@ -52,42 +89,42 @@ export class RepoSync {
     // make every file unreadable. Refuse at construction rather than at the first sync.
     if (!validAppId(appId)) throw new Error('RepoSync needs an appId such as "my-app" (SPEC.md §2).');
     this.appId = appId;
-    this.defaultProject = project ?? appId; // SPEC.md §2: an app SHOULD default project to its appId
-    if (!validProject(this.defaultProject)) throw new Error(`"${this.defaultProject}" is not a valid project.`);
+    this.#defaultProject = project ?? appId; // SPEC.md §2: an app SHOULD default project to its appId
+    if (!validProject(this.#defaultProject)) throw new Error(`"${this.#defaultProject}" is not a valid project.`);
     // Storage keys are namespaced by appId, so two apps on one origin never share settings.
-    this.keys = {
+    this.#keys = {
       connection: `${appId}:sync-connection`, // repo, project, secret, token: never log or export it
       deviceId: `${appId}:device-id`,
       highestCounters: `${appId}:highest-counters`,
     };
-    this.Y = Y;
-    this.doc = doc;
-    this.storage = storage;
-    this.fetch = fetch || ((...args) => globalThis.fetch(...args));
-    this.randomBytes = randomBytes || ((count) => globalThis.crypto.getRandomValues(new Uint8Array(count)));
-    this.subtle = subtle || globalThis.crypto?.subtle;
-    this.backgroundSync = backgroundSync;
-    this.now = now;
-    this.isHidden = isHidden;
-    this.subscribeToWake = subscribeToWake;
-    this.text = textFor(messages);
-    this.makeTransport = createTransport; // ({ repo, token, fetch, text }) => a transport; GitHub by default
-    this.repositoryOrigin = repositoryOrigin; // marks merges from the repository, so they are not pushed back (R8)
-    this.listeners = [];
-    this.running = false;
-    this.busy = false;
-    this.again = false;
-    this.dirty = false;
-    this.changeCount = 0;
-    this.etag = null;
-    this.ownSha = null;
-    this.known = new Map(); // file name -> sha already merged (or written by us)
-    this.unreadable = new Map(); // file name -> "wrong-key" | "damaged" | "malformed"
-    this.newer = new Set(); // files written by a newer format version
-    this.skipped = new Map(); // file name -> { sha, kind }: unusable files not to refetch
-    this.rollbacks = new Set(); // files whose counter went backwards (R12)
-    this.replaceOwn = false; // the user confirmed replacing our own unreadable file
-    this.error = null;
+    this.#Y = Y;
+    this.#doc = doc;
+    this.#storage = storage;
+    this.#fetch = fetch || ((...args) => globalThis.fetch(...args));
+    this.#randomBytes = randomBytes || ((count) => globalThis.crypto.getRandomValues(new Uint8Array(count)));
+    this.#subtle = subtle || globalThis.crypto?.subtle;
+    this.#backgroundSync = backgroundSync;
+    this.#now = now;
+    this.#isHidden = isHidden;
+    this.#subscribeToWake = subscribeToWake;
+    this.#text = textFor(messages);
+    this.#makeTransport = createTransport; // ({ repo, token, fetch, text }) => a transport; GitHub by default
+    this.#repositoryOrigin = repositoryOrigin; // marks merges from the repository, so they are not pushed back (R8)
+    this.#listeners = [];
+    this.#running = false;
+    this.#busy = false;
+    this.#again = false;
+    this.#dirty = false;
+    this.#changeCount = 0;
+    this.#etag = null;
+    this.#ownSha = null;
+    this.#known = new Map(); // file name -> sha already merged (or written by us)
+    this.#unreadable = new Map(); // file name -> "wrong-key" | "damaged" | "malformed"
+    this.#newer = new Set(); // files written by a newer format version
+    this.#skipped = new Map(); // file name -> { sha, kind }: unusable files not to refetch
+    this.#rollbacks = new Set(); // files whose counter went backwards (R12)
+    this.#replaceOwn = false; // the user confirmed replacing our own unreadable file
+    this.#error = null;
     this.lastSuccess = null;
     this.lastPull = null;
     this.lastPush = null;
@@ -97,19 +134,19 @@ export class RepoSync {
 
   // ── Text and transport ───────────────────────────────────────────────────
 
-  fail(code, options = {}, details = {}) {
-    return new RepoSyncError(code, this.text(code, details), options);
+  #fail(code, options = {}, details = {}) {
+    return new RepoSyncError(code, this.#text(code, details), options);
   }
 
   /** A transport for a repository and token. fetch is looked up on each call, so tests can swap it. */
-  transportFor(repo, token) {
-    return this.makeTransport({ repo, token, fetch: (...args) => this.fetch(...args), text: this.text });
+  #transportFor(repo, token) {
+    return this.#makeTransport({ repo, token, fetch: (...args) => this.#fetch(...args), text: this.#text });
   }
 
   /** The transport for the saved settings. */
-  transport() {
+  #transport() {
     const { repo, token } = this.settings;
-    return this.transportFor(repo, token);
+    return this.#transportFor(repo, token);
   }
 
   // ── Settings ─────────────────────────────────────────────────────────────
@@ -117,14 +154,14 @@ export class RepoSync {
   /** { repo, project, secret, token, deviceId, newSecretUnwritten } or null when not set up. */
   get settings() {
     try {
-      const saved = JSON.parse(this.storage.getItem(this.keys.connection));
+      const saved = JSON.parse(this.#storage.getItem(this.#keys.connection));
       if (!validRepo(saved?.repo) || !validSecret(saved.secret) || !validProject(saved.project)) return null;
       return {
         repo: saved.repo,
         project: saved.project,
         secret: saved.secret,
         token: typeof saved.token === "string" && saved.token ? saved.token : null,
-        deviceId: this.deviceId(),
+        deviceId: this.#deviceId(),
         // This device created the secret and has not written yet: R7 applies to its first write.
         newSecretUnwritten: saved.newSecretUnwritten === true,
       };
@@ -135,7 +172,7 @@ export class RepoSync {
 
   /** This device's devices directory, e.g. "my-app/devices". */
   get dir() {
-    return devicesDir(this.settings?.project ?? this.defaultProject);
+    return devicesDir(this.settings?.project ?? this.#defaultProject);
   }
 
   isConfigured() {
@@ -148,24 +185,24 @@ export class RepoSync {
     return Boolean(settings && !settings.token);
   }
 
-  save({ repo, project, secret, token = null, newSecretUnwritten = false }) {
-    this.storage.setItem(this.keys.connection, JSON.stringify({ repo, project, secret, token, newSecretUnwritten }));
+  #save({ repo, project, secret, token = null, newSecretUnwritten = false }) {
+    this.#storage.setItem(this.#keys.connection, JSON.stringify({ repo, project, secret, token, newSecretUnwritten }));
   }
 
   /** 16 random bytes, base64url without padding: the 22-character secret of SPEC.md §2 (R2). */
-  newSecret() {
-    return btoa(String.fromCharCode(...this.randomBytes(16)))
+  #newSecret() {
+    return btoa(String.fromCharCode(...this.#randomBytes(16)))
       .replaceAll("+", "-")
       .replaceAll("/", "_")
       .replaceAll("=", "");
   }
 
   /** Kept for life (SPEC.md §2), so a returning device replaces its own file instead of leaving a stray one. */
-  deviceId() {
-    const saved = this.storage.getItem(this.keys.deviceId);
+  #deviceId() {
+    const saved = this.#storage.getItem(this.#keys.deviceId);
     if (/^[0-9a-f]{16}$/.test(saved || "")) return saved;
-    const id = Array.from(this.randomBytes(8), (b) => b.toString(16).padStart(2, "0")).join("");
-    this.storage.setItem(this.keys.deviceId, id);
+    const id = Array.from(this.#randomBytes(8), (b) => b.toString(16).padStart(2, "0")).join("");
+    this.#storage.setItem(this.#keys.deviceId, id);
     return id;
   }
 
@@ -178,32 +215,32 @@ export class RepoSync {
   async connect({ repo, token, project }) {
     repo = String(repo || "").trim();
     token = String(token || "").trim();
-    if (!validRepo(repo)) throw this.fail("invalid-repo", { kind: "input" });
+    if (!validRepo(repo)) throw this.#fail("invalid-repo", { kind: "input" });
     const existing = this.settings;
     // Without an explicit project a device keeps the one it has for this repository.
     project =
       project === undefined
         ? existing?.repo === repo
           ? existing.project
-          : this.defaultProject
+          : this.#defaultProject
         : String(project)
             .trim()
             .replace(/^\/+|\/+$/g, "");
-    if (!validProject(project)) throw this.fail("invalid-project", { kind: "input" });
-    if (!validToken(token)) throw this.fail("invalid-token", { kind: "input" });
-    const info = await this.transportFor(repo, token).verify();
+    if (!validProject(project)) throw this.#fail("invalid-project", { kind: "input" });
+    if (!validToken(token)) throw this.#fail("invalid-token", { kind: "input" });
+    const info = await this.#transportFor(repo, token).verify();
     // The key belongs to one (repository, project) pair (SPEC.md §2): moving to another means a new
     // key, so that (say) a development repository never shares a key with the real one.
     const same = existing?.repo === repo && existing.project === project;
     // A device without the key would invent its own, which cannot read the files already there (R5).
-    if (!same && (await this.hasDeviceFiles(repo, token, project))) throw this.fail("repo-has-data");
+    if (!same && (await this.#hasDeviceFiles(repo, token, project))) throw this.#fail("repo-has-data");
     this.stop();
-    this.resetState();
-    this.save({
+    this.#resetState();
+    this.#save({
       repo,
       project,
       token,
-      secret: same ? existing.secret : this.newSecret(),
+      secret: same ? existing.secret : this.#newSecret(),
       newSecretUnwritten: same ? existing.newSecretUnwritten : true,
     });
     await this.start(); // the first round, so problems show up straight away
@@ -211,8 +248,8 @@ export class RepoSync {
   }
 
   /** Does the project's devices directory hold any snapshot? */
-  async hasDeviceFiles(repo, token, project) {
-    const { files } = await this.transportFor(repo, token).list(devicesDir(project));
+  async #hasDeviceFiles(repo, token, project) {
+    const { files } = await this.#transportFor(repo, token).list(devicesDir(project));
     return snapshotsOf(files).length > 0;
   }
 
@@ -238,8 +275,8 @@ export class RepoSync {
     const existing = this.settings;
     if (existing?.repo === repo && existing.secret === secret && existing.project === project) return true;
     this.stop();
-    this.resetState();
-    this.save({ repo, project, secret, token: existing?.repo === repo ? existing.token : null });
+    this.#resetState();
+    this.#save({ repo, project, secret, token: existing?.repo === repo ? existing.token : null });
     return true;
   }
 
@@ -253,12 +290,12 @@ export class RepoSync {
     try {
       parsed = parseRecoveryRecord(record); // R9, R10: unknown or contradictory records are never used
     } catch {
-      throw this.fail(record?.schema === RECOVERY_RECORD_SCHEMA ? "record-invalid" : "record-unsupported", { kind: "input" });
+      throw this.#fail(record?.schema === RECOVERY_RECORD_SCHEMA ? "record-invalid" : "record-unsupported", { kind: "input" });
     }
     // The appId is part of the key, so another app's record could never read this app's files.
-    if (parsed.app !== this.appId) throw this.fail("record-wrong-app", { kind: "input" });
+    if (parsed.app !== this.appId) throw this.#fail("record-wrong-app", { kind: "input" });
     const params = { repo: parsed.repo, project: parsed.project, secret: parsed.secret };
-    if (!this.joinFromLink(`#${new URLSearchParams(params)}`)) throw this.fail("record-invalid", { kind: "input" });
+    if (!this.joinFromLink(`#${new URLSearchParams(params)}`)) throw this.#fail("record-invalid", { kind: "input" });
     // joinFromLink stops sync when the key changes; resume if we still have a token.
     if (this.isConfigured()) this.start();
     return true;
@@ -267,31 +304,31 @@ export class RepoSync {
   /** Forget the repository, key and token on this device. Data, device id and counters stay. */
   disconnect() {
     this.stop();
-    this.resetState();
-    this.storage.removeItem(this.keys.connection);
-    this.notify();
+    this.#resetState();
+    this.#storage.removeItem(this.#keys.connection);
+    this.#notify();
   }
 
-  resetState() {
-    this.etag = null;
-    this.ownSha = null;
-    this.known.clear();
-    this.unreadable.clear();
-    this.newer.clear();
-    this.skipped.clear();
-    this.rollbacks.clear();
-    this.replaceOwn = false;
-    this.error = null;
+  #resetState() {
+    this.#etag = null;
+    this.#ownSha = null;
+    this.#known.clear();
+    this.#unreadable.clear();
+    this.#newer.clear();
+    this.#skipped.clear();
+    this.#rollbacks.clear();
+    this.#replaceOwn = false;
+    this.#error = null;
     this.lastSuccess = null;
     this.lastPull = null;
     this.lastPush = null;
     this.lastLocalChange = null;
-    this.dirty = false;
+    this.#dirty = false;
   }
 
   // ── Encryption (format v2, src/format.js) ────────────────────────────────
 
-  async sealSnapshot(state, counter) {
+  async #sealSnapshot(state, counter) {
     const { secret, project, deviceId } = this.settings;
     return format.seal({
       secret,
@@ -300,13 +337,13 @@ export class RepoSync {
       deviceId,
       counter,
       plaintext: state,
-      iv: this.randomBytes(format.IV_BYTES),
-      subtle: this.subtle,
+      iv: this.#randomBytes(format.IV_BYTES),
+      subtle: this.#subtle,
     });
   }
 
   /** Open a snapshot by its file name. Returns format.open's { outcome, counter?, plaintext? }. */
-  async openSnapshot(name, bytes) {
+  async #openSnapshot(name, bytes) {
     const { secret, project } = this.settings;
     return format.open({
       secret,
@@ -314,7 +351,7 @@ export class RepoSync {
       project,
       deviceId: name.slice(0, 16), // the AAD binds the file to the device it is named for
       file: bytes,
-      subtle: this.subtle,
+      subtle: this.#subtle,
     });
   }
 
@@ -323,15 +360,15 @@ export class RepoSync {
   // writes. Kept per (repository, project): a counter from another dataset means nothing here. Best effort, as
   // the spec says: clearing storage forgets it, which can miss a rollback but never invents one.
 
-  datasetKey() {
+  #datasetKey() {
     const { repo, project } = this.settings;
     return JSON.stringify([repo, project]);
   }
 
-  highestCounters() {
+  #highestCounters() {
     try {
-      const saved = JSON.parse(this.storage.getItem(this.keys.highestCounters));
-      if (saved?.dataset === this.datasetKey() && saved.highest && typeof saved.highest === "object") return saved.highest;
+      const saved = JSON.parse(this.#storage.getItem(this.#keys.highestCounters));
+      if (saved?.dataset === this.#datasetKey() && saved.highest && typeof saved.highest === "object") return saved.highest;
     } catch {
       // unreadable: start again, which can only miss a rollback, never cause a false one
     }
@@ -339,13 +376,13 @@ export class RepoSync {
   }
 
   /** Record a counter read or written for a device. { rollback: true } when it is below the highest one. */
-  recordCounter(deviceId, counter) {
-    const highest = this.highestCounters();
+  #recordCounter(deviceId, counter) {
+    const highest = this.#highestCounters();
     const before = Number.isSafeInteger(highest[deviceId]) ? highest[deviceId] : 0;
     if (counter < before) return { rollback: true }; // R12: report it, and never lower the remembered value
     if (counter > before) {
       highest[deviceId] = counter;
-      this.storage.setItem(this.keys.highestCounters, JSON.stringify({ dataset: this.datasetKey(), highest }));
+      this.#storage.setItem(this.#keys.highestCounters, JSON.stringify({ dataset: this.#datasetKey(), highest }));
     }
     return { rollback: false }; // an equal counter is not a rollback: two tabs can write the same value
   }
@@ -353,65 +390,65 @@ export class RepoSync {
   // ── Syncing ──────────────────────────────────────────────────────────────
 
   /** Read other devices' files and merge them into the document. True if anything changed. */
-  async pull() {
+  async #pull() {
     const { deviceId } = this.settings;
     const ownName = `${deviceId}.bin`;
-    const transport = this.transport();
-    const listing = await transport.list(this.dir, { etag: this.etag });
+    const transport = this.#transport();
+    const listing = await transport.list(this.dir, { etag: this.#etag });
     if (listing.unchanged) return false;
-    this.etag = listing.etag; // null when nothing is published yet
+    this.#etag = listing.etag; // null when nothing is published yet
     const files = snapshotsOf(listing.files);
     const own = files.find((file) => file.name === ownName);
-    this.ownSha = own?.sha || null;
-    if (!own) this.dirty = true; // we have published nothing yet
+    this.#ownSha = own?.sha || null;
+    if (!own) this.#dirty = true; // we have published nothing yet
 
     let changed = false;
-    this.unreadable.clear();
-    this.newer.clear();
+    this.#unreadable.clear();
+    this.#newer.clear();
     const present = new Set(files.map((file) => file.name));
-    for (const name of this.rollbacks) if (!present.has(name)) this.rollbacks.delete(name);
+    for (const name of this.#rollbacks) if (!present.has(name)) this.#rollbacks.delete(name);
     for (const file of files) {
-      if (this.known.get(file.name) === file.sha) continue;
-      const skip = this.skipped.get(file.name);
+      if (this.#known.get(file.name) === file.sha) continue;
+      const skip = this.#skipped.get(file.name);
       if (skip?.sha === file.sha) {
         // Already found unusable at this version of the file: report it, don't refetch it.
-        if (skip.kind === "newer") this.newer.add(file.name);
-        else this.unreadable.set(file.name, skip.kind);
+        if (skip.kind === "newer") this.#newer.add(file.name);
+        else this.#unreadable.set(file.name, skip.kind);
         continue;
       }
-      const result = await this.openSnapshot(file.name, await transport.read(this.dir, file.name));
+      const result = await this.#openSnapshot(file.name, await transport.read(this.dir, file.name));
       if (result.outcome !== "ok") {
         // newer: never read as ours, never overwritten. The others: kept and reported (R3).
-        if (result.outcome === "newer") this.newer.add(file.name);
-        else this.unreadable.set(file.name, result.outcome);
-        this.skipped.set(file.name, { sha: file.sha, kind: result.outcome });
+        if (result.outcome === "newer") this.#newer.add(file.name);
+        else this.#unreadable.set(file.name, result.outcome);
+        this.#skipped.set(file.name, { sha: file.sha, kind: result.outcome });
         continue;
       }
-      this.skipped.delete(file.name);
-      if (this.recordCounter(file.name.slice(0, 16), result.counter).rollback) {
-        this.rollbacks.add(file.name);
+      this.#skipped.delete(file.name);
+      if (this.#recordCounter(file.name.slice(0, 16), result.counter).rollback) {
+        this.#rollbacks.add(file.name);
         // R12: our own file went back; publishing again with a higher counter repairs it.
-        if (file.name === ownName) this.dirty = true;
+        if (file.name === ownName) this.#dirty = true;
       } else {
-        this.rollbacks.delete(file.name);
+        this.#rollbacks.delete(file.name);
       }
       // Merging even a rolled-back state is harmless: the merge is idempotent (SPEC.md §1).
-      this.Y.applyUpdate(this.doc, result.plaintext, this.repositoryOrigin);
-      this.known.set(file.name, file.sha);
+      this.#Y.applyUpdate(this.#doc, result.plaintext, this.#repositoryOrigin);
+      this.#known.set(file.name, file.sha);
       changed = true;
     }
     // We never overwrite our own file silently: if we cannot read it, it may hold data nothing else
     // has (R3). Publishing is held back until the user confirms with replaceOwnFile().
-    if (this.replaceOwn && this.unreadable.delete(ownName)) this.dirty = true;
-    this.lastPull = this.now();
+    if (this.#replaceOwn && this.#unreadable.delete(ownName)) this.#dirty = true;
+    this.lastPull = this.#now();
     return changed;
   }
 
   /** Our own published file exists but cannot be used: { reason: outcome } or null. */
   ownFileProblem() {
     const name = `${this.settings?.deviceId}.bin`;
-    if (this.newer.has(name)) return { reason: "newer" };
-    const outcome = this.unreadable.get(name);
+    if (this.#newer.has(name)) return { reason: "newer" };
+    const outcome = this.#unreadable.get(name);
     return outcome ? { reason: outcome } : null;
   }
 
@@ -422,58 +459,58 @@ export class RepoSync {
   async replaceOwnFile() {
     const reason = this.ownFileProblem()?.reason;
     if (!UNREADABLE.has(reason)) return;
-    this.replaceOwn = true;
-    this.unreadable.delete(`${this.settings.deviceId}.bin`);
-    this.dirty = true;
+    this.#replaceOwn = true;
+    this.#unreadable.delete(`${this.settings.deviceId}.bin`);
+    this.#dirty = true;
     // If a round is already running, it is queued and needs the flag; otherwise this round is the one
     // the user confirmed, so the flag must not outlive it (even when the push fails).
-    const queued = this.busy;
+    const queued = this.#busy;
     await this.sync();
-    if (!queued) this.replaceOwn = false;
+    if (!queued) this.#replaceOwn = false;
   }
 
   /** Publish this device's full state to its own file. */
-  async push() {
+  async #push() {
     const settings = this.settings;
     const { deviceId } = settings;
     const name = `${deviceId}.bin`;
-    const transport = this.transport();
+    const transport = this.#transport();
     // R7: a device that created its secret lists again right before its first write, and stops if
     // another device has published meanwhile. It narrows the race; R6 is the real guard.
-    if (settings.newSecretUnwritten && !this.ownSha) {
+    if (settings.newSecretUnwritten && !this.#ownSha) {
       const { files } = await transport.list(this.dir);
       const others = snapshotsOf(files).filter((file) => file.name !== name);
-      if (others.length) throw this.fail("repo-has-data");
+      if (others.length) throw this.#fail("repo-has-data");
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const changesBefore = this.changeCount;
+      const changesBefore = this.#changeCount;
       // R11: one more than the highest counter written or read from our own file (read in pull()).
-      const counter = (this.highestCounters()[deviceId] ?? 0) + 1;
-      const content = await this.sealSnapshot(this.Y.encodeStateAsUpdate(this.doc), counter);
+      const counter = (this.#highestCounters()[deviceId] ?? 0) + 1;
+      const content = await this.#sealSnapshot(this.#Y.encodeStateAsUpdate(this.#doc), counter);
       let written;
       try {
         written = await transport.write(this.dir, name, content, {
-          sha: this.ownSha, // omitted only when this device has no file yet (SPEC.md §6)
+          sha: this.#ownSha, // omitted only when this device has no file yet (SPEC.md §6)
           message: `Sync from device ${deviceId.slice(0, 8)}`,
         });
       } catch (error) {
         // R4: our idea of the file's version was stale (another tab of this device wrote it). Merge
         // what is there, then try once more; a second failure ends the round.
         if (error.code === "conflict" && attempt === 0) {
-          this.etag = null;
-          await this.pull();
+          this.#etag = null;
+          await this.#pull();
           continue;
         }
         throw error;
       }
-      this.ownSha = written.sha;
-      this.known.set(name, this.ownSha);
-      this.recordCounter(deviceId, counter);
-      this.rollbacks.delete(name);
-      if (settings.newSecretUnwritten) this.save({ ...this.settings, newSecretUnwritten: false });
-      if (this.changeCount === changesBefore) this.dirty = false; // edits made while writing still need a write
-      this.replaceOwn = false;
-      this.lastPush = this.now();
+      this.#ownSha = written.sha;
+      this.#known.set(name, this.#ownSha);
+      this.#recordCounter(deviceId, counter);
+      this.#rollbacks.delete(name);
+      if (settings.newSecretUnwritten) this.#save({ ...this.settings, newSecretUnwritten: false });
+      if (this.#changeCount === changesBefore) this.#dirty = false; // edits made while writing still need a write
+      this.#replaceOwn = false;
+      this.lastPush = this.#now();
       return;
     }
   }
@@ -481,68 +518,88 @@ export class RepoSync {
   /** One round: merge what others published, then publish our changes if there are any (R8). */
   async sync() {
     if (!this.isConfigured()) return;
-    if (this.busy) {
-      this.again = true;
+    if (this.#busy) {
+      this.#again = true;
       return;
     }
-    this.busy = true;
-    this.notify();
+    this.#busy = true;
+    this.#notify();
     try {
-      await this.pull();
-      if (this.dirty && !this.ownFileProblem()) await this.push();
-      this.error = null;
-      this.lastSuccess = this.now();
+      await this.#pull();
+      if (this.#dirty && !this.ownFileProblem()) await this.#push();
+      this.#error = null;
+      this.lastSuccess = this.#now();
     } catch (error) {
-      this.error = error instanceof RepoSyncError ? error : this.fail("unexpected", {}, { detail: String(error) });
+      this.#error = error instanceof RepoSyncError ? error : this.#fail("unexpected", {}, { detail: String(error) });
     } finally {
-      this.busy = false;
-      this.lastAttempt = this.now();
-      this.notify();
-      if (this.again) {
-        this.again = false;
-        this.schedulePush(0);
+      this.#busy = false;
+      this.lastAttempt = this.#now();
+      this.#notify();
+      if (this.#again) {
+        this.#again = false;
+        this.#schedulePush(0);
       }
     }
   }
 
-  schedulePush(delay = RepoSync.PUSH_DELAY_MS) {
-    if (!this.backgroundSync) return;
-    clearTimeout(this.pushTimer);
-    this.pushTimer = setTimeout(() => this.sync(), delay);
+  #schedulePush(delay = RepoSync.PUSH_DELAY_MS) {
+    if (!this.#backgroundSync) return;
+    clearTimeout(this.#pushTimer);
+    this.#pushTimer = setTimeout(() => this.sync(), delay);
   }
 
   /** Begin syncing in the background. Resolves when the first round finishes. */
   start() {
-    if (!this.isConfigured() || this.running) return null;
-    this.running = true;
-    this.onUpdate = (_update, origin) => {
-      if (origin === this.repositoryOrigin) return;
-      this.changeCount++;
-      this.dirty = true;
-      this.lastLocalChange = this.now();
-      this.schedulePush();
+    if (!this.isConfigured() || this.#running) return null;
+    this.#running = true;
+    this.#onUpdate = (_update, origin) => {
+      if (origin === this.#repositoryOrigin) return;
+      this.#changeCount++;
+      this.#dirty = true;
+      this.lastLocalChange = this.#now();
+      this.#schedulePush();
     };
-    this.doc.on("update", this.onUpdate);
-    if (this.backgroundSync) {
+    this.#doc.on("update", this.#onUpdate);
+    if (this.#backgroundSync) {
       const wake = () => {
-        if (!this.isHidden()) this.sync();
+        if (!this.#isHidden()) this.sync();
       };
-      this.interval = setInterval(wake, RepoSync.POLL_MS);
+      this.#interval = setInterval(wake, RepoSync.POLL_MS);
       // Pull when the page becomes visible or the network returns (SPEC.md §6, Round). The app
       // supplies the hooks; see browserHooks() in src/browser.js.
-      this.unsubscribeWake = this.subscribeToWake ? this.subscribeToWake(wake) : null;
+      this.#unsubscribeWake = this.#subscribeToWake ? this.#subscribeToWake(wake) : null;
     }
     return this.sync();
   }
 
   stop() {
-    if (!this.running) return;
-    this.running = false;
-    this.doc.off("update", this.onUpdate);
-    clearTimeout(this.pushTimer);
-    clearInterval(this.interval);
-    this.unsubscribeWake?.();
-    this.unsubscribeWake = null;
+    if (!this.#running) return;
+    this.#running = false;
+    this.#doc.off("update", this.#onUpdate);
+    clearTimeout(this.#pushTimer);
+    clearInterval(this.#interval);
+    this.#unsubscribeWake?.();
+    this.#unsubscribeWake = null;
+  }
+
+  // ── Read-only views for an app's UI ────────────────────────────────────
+
+  /** True while background syncing is on (between start() and stop()). */
+  isRunning() {
+    return this.#running;
+  }
+
+  /** True when this device has local changes it has not yet written to its own file. */
+  get hasUnpublishedChanges() {
+    return this.#dirty;
+  }
+
+  /** The files the last round could not use: [{ name, outcome }], outcome one of SPEC.md §5's (not "ok"). */
+  unusableFiles() {
+    return [
+      ...[...this.#unreadable].map(([name, outcome]) => ({ name, outcome })),
+      ...[...this.#newer].map((name) => ({ name, outcome: "newer" })),
+    ].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   // ── Status ───────────────────────────────────────────────────────────────
@@ -555,14 +612,14 @@ export class RepoSync {
    */
   status() {
     const settings = this.settings;
-    const say = (state, code, extra = {}, details = {}) => ({ state, code, message: this.text(code, details), ...extra });
+    const say = (state, code, extra = {}, details = {}) => ({ state, code, message: this.#text(code, details), ...extra });
     if (!settings) return { state: "not-set-up", code: "not-set-up", message: "" };
     if (!settings.token) return say("needs-token", "needs-token");
-    if (this.error)
+    if (this.#error)
       return {
-        state: this.error.kind === "network" ? "offline" : "error",
-        code: this.error.code,
-        message: this.error.message,
+        state: this.#error.kind === "network" ? "offline" : "error",
+        code: this.#error.code,
+        message: this.#error.message,
       };
     const ownName = `${settings.deviceId}.bin`;
     const own = this.ownFileProblem();
@@ -572,35 +629,35 @@ export class RepoSync {
       if (own.reason === "malformed") return say("own-file-unreadable", "own-file-malformed", { canReplace: true });
       // wrong-key: do other devices' files read with this key? If so the key is right and only our
       // old file is stale; if none do and some fail the key check, this device's key is the wrong one.
-      const othersRead = [...this.known.keys()].some((name) => name !== ownName);
-      const othersWrongKey = [...this.unreadable].some(([name, outcome]) => name !== ownName && outcome === "wrong-key");
+      const othersRead = [...this.#known.keys()].some((name) => name !== ownName);
+      const othersWrongKey = [...this.#unreadable].some(([name, outcome]) => name !== ownName && outcome === "wrong-key");
       if (othersWrongKey && !othersRead) return say("own-file-unreadable", "key-mismatch", { canReplace: false });
       return say("own-file-unreadable", othersRead ? "own-file-old-key" : "own-file-unchecked", { canReplace: true });
     }
-    if (this.newer.size) return say("needs-app-update", "newer-file");
-    if (this.unreadable.size) {
-      const of = (outcome) => [...this.unreadable].filter(([, o]) => o === outcome).map(([name]) => name);
+    if (this.#newer.size) return say("needs-app-update", "newer-file");
+    if (this.#unreadable.size) {
+      const of = (outcome) => [...this.#unreadable].filter(([, o]) => o === outcome).map(([name]) => name);
       const wrongKey = of("wrong-key");
       if (wrongKey.length) {
         // Our own file reads fine, so this device's key is the one that wrote it: the other device is
         // the one with a different key.
-        const ownReadable = Boolean(this.ownSha) && !this.unreadable.has(ownName);
+        const ownReadable = Boolean(this.#ownSha) && !this.#unreadable.has(ownName);
         return say("error", ownReadable ? "other-device-key" : "this-device-key", {}, { names: wrongKey.slice(0, 3) });
       }
       const damaged = of("damaged");
       if (damaged.length) return say("error", "damaged-file", {}, { names: damaged.slice(0, 3) });
       return say("error", "malformed-file", {}, { names: of("malformed").slice(0, 3) });
     }
-    if (this.rollbacks.size) return say("rollback", "rollback", {}, { names: [...this.rollbacks].slice(0, 3) });
-    if (this.busy || !this.lastSuccess) return say("syncing", "syncing");
+    if (this.#rollbacks.size) return say("rollback", "rollback", {}, { names: [...this.#rollbacks].slice(0, 3) });
+    if (this.#busy || !this.lastSuccess) return say("syncing", "syncing");
     return say("ok", "ok");
   }
 
   onChange(listener) {
-    this.listeners.push(listener);
+    this.#listeners.push(listener);
   }
 
-  notify() {
-    this.listeners.forEach((listener) => listener());
+  #notify() {
+    this.#listeners.forEach((listener) => listener());
   }
 }

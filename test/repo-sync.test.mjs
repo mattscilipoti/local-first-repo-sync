@@ -10,6 +10,17 @@ import { buildRecoveryRecord, parseRecoveryRecord, recoveryRecordToJSON, recover
 import * as format from "../src/format.js";
 import { APP, SECRET_X, SECRET_Y, SECRET_Z, device, join, linkFor, memoryStorage } from "./helpers.js";
 
+/** The counter inside a device's file in the fake repository, opened with that device's key. */
+async function counterIn(github, d, name) {
+  const { secret, project } = d.sync.settings;
+  const file = new Uint8Array(github.files.get(name).bytes);
+  return (await format.open({ secret, appId: APP, project, deviceId: name.slice(0, 16), file })).counter;
+}
+
+/** The highest counter reader has stored for writer's device (the <appId>:highest-counters entry). */
+const highestRemembered = (reader, writer) =>
+  JSON.parse(reader.storage.getItem(`${APP}:highest-counters`)).highest[writer.sync.settings.deviceId];
+
 test("connecting checks the repository and token and reports a public repo", async () => {
   const a = device(new FakeGitHub());
   assert.deepEqual(await a.sync.connect({ repo: REPO, token: TOKEN }), { private: true });
@@ -126,7 +137,7 @@ test("changes that came from the repository are not pushed back (§9.3, R8)", as
   await a.sync.sync();
   const before = github.count("PUT", /./);
   await b.sync.sync();
-  assert.equal(b.sync.dirty, false);
+  assert.equal(b.sync.hasUnpublishedChanges, false);
   await b.sync.sync();
   assert.equal(github.count("PUT", /./), before);
 });
@@ -153,19 +164,18 @@ test("a second stale-version failure ends the round without writing again (§9.4
   const a = device(github);
   await a.sync.connect({ repo: REPO, token: TOKEN });
   a.set("edit");
-  const realFetch = github.fetch;
   let puts = 0;
-  a.sync.fetch = (url, init = {}) => {
+  a.interceptFetch((url, init, realFetch) => {
     if (init.method === "PUT") {
       puts++;
       return Promise.resolve(new Response("{}", { status: 409 }));
     }
     return realFetch(url, init);
-  };
+  });
   await a.sync.sync();
   assert.equal(puts, 2, "one retry, no loop");
   assert.equal(a.sync.status().state, "error");
-  assert.equal(a.sync.dirty, true, "local state is kept for the next round");
+  assert.equal(a.sync.hasUnpublishedChanges, true, "local state is kept for the next round");
 });
 
 test("a device with a different key cannot read the data and says so", async () => {
@@ -302,10 +312,10 @@ test("edits made while offline are published once the connection returns", async
   github.offline = true;
   a.set("four");
   await a.sync.sync();
-  assert.equal(a.sync.dirty, true);
+  assert.equal(a.sync.hasUnpublishedChanges, true);
   github.offline = false;
   await a.sync.sync();
-  assert.equal(a.sync.dirty, false);
+  assert.equal(a.sync.hasUnpublishedChanges, false);
   const b = device(github);
   await join(a, b);
   assert.deepEqual(b.keys(), ["four"]);
@@ -443,10 +453,10 @@ test("restoring from a recovery record resumes syncing when a token is already s
   const b = device(github);
   await a.sync.connect({ repo: REPO, token: TOKEN });
   b.sync.joinFromLink(linkFor(SECRET_Y)); // a different secret
-  b.sync.save({ ...b.sync.settings, token: TOKEN });
-  b.sync.start();
+  await b.sync.connect({ repo: REPO, token: TOKEN });
+  assert.equal(b.sync.isRunning(), true);
   b.sync.joinFromRecord(buildRecoveryRecord(a.sync.settings, { appId: APP }));
-  assert.equal(b.sync.running, true, "sync was restarted after the key changed");
+  assert.equal(b.sync.isRunning(), true, "sync was restarted after the key changed");
   b.sync.stop();
 });
 
@@ -462,12 +472,18 @@ test("a failed confirmed replace does not leave the replace permission behind", 
   await join(a, b);
   assert.equal(b.sync.status().state, "own-file-unreadable");
 
-  const realFetch = b.sync.fetch;
-  b.sync.fetch = (url, init = {}) =>
-    init.method === "PUT" ? Promise.resolve(new Response("{}", { status: 500 })) : realFetch(url, init);
-  await b.sync.replaceOwnFile();
-  assert.equal(b.sync.replaceOwn, false);
-  b.sync.fetch = realFetch;
+  const bName = `${b.sync.settings.deviceId}.bin`;
+  const sha = github.files.get(bName).sha;
+  b.interceptFetch((url, init, realFetch) =>
+    init.method === "PUT" ? Promise.resolve(new Response("{}", { status: 500 })) : realFetch(url, init),
+  );
+  await b.sync.replaceOwnFile(); // the write fails
+  b.restoreFetch();
+  b.set("later edit");
+  github.version++; // force a fresh listing, so the round sees its own unreadable file again
+  await b.sync.sync();
+  assert.equal(github.files.get(bName).sha, sha, "a later round did not overwrite the file without being asked again");
+  assert.equal(b.sync.status().state, "own-file-unreadable");
 });
 
 test("a file already found unusable is reported but not downloaded again", async () => {
@@ -489,13 +505,14 @@ test("a file already found unusable is reported but not downloaded again", async
   await b.sync.sync();
   const first = downloads();
   assert.equal(first, before + 1);
-  assert.equal(b.sync.newer.has(name), true);
+  const isNewer = () => b.sync.unusableFiles().some((f) => f.name === name && f.outcome === "newer");
+  assert.equal(isNewer(), true);
   for (const key of ["one", "two"]) {
     b.set(key); // B's own push changes the listing, so the next pull relists
     await b.sync.sync();
   }
   assert.equal(downloads(), first, "not fetched again");
-  assert.equal(b.sync.newer.has(name), true, "still reported");
+  assert.equal(isNewer(), true, "still reported");
 
   file.sha = "newer-sha-2"; // a new version of the file is looked at again
   github.version++;
@@ -596,14 +613,14 @@ test("wrong key, tampered and swapped files are told apart and none is overwritt
   // A file under another key fails the key check: wrong-key.
   const other = device(github);
   other.sync.joinFromLink(linkFor(SECRET_X));
-  other.sync.save({ ...other.sync.settings, token: TOKEN });
-  await other.sync.sync();
+  await other.sync.connect({ repo: REPO, token: TOKEN });
   // A's file copied under a third device's name: the key check matches, the AAD does not.
   github.files.set("00000000000000ff.bin", { ...github.files.get(aName), sha: "swapped" });
   github.version++;
   await b.sync.sync();
-  assert.equal(b.sync.unreadable.get(`${other.sync.settings.deviceId}.bin`), "wrong-key");
-  assert.equal(b.sync.unreadable.get("00000000000000ff.bin"), "damaged");
+  const outcomes = Object.fromEntries(b.sync.unusableFiles().map((f) => [f.name, f.outcome]));
+  assert.equal(outcomes[`${other.sync.settings.deviceId}.bin`], "wrong-key");
+  assert.equal(outcomes["00000000000000ff.bin"], "damaged");
   const bName = `${b.sync.settings.deviceId}.bin`;
   const othersBefore = [...github.files].filter(([name]) => name !== bName).map(([name, f]) => [name, f.sha]);
   b.set("more");
@@ -618,7 +635,7 @@ test("a v1 file or other non-v2 bytes in the folder are reported as malformed an
   github.files.set("1111111111111111.bin", { sha: "v1", bytes: Buffer.from([1, ...new Array(40).fill(7)]) });
   github.version++;
   await a.sync.sync();
-  assert.equal(a.sync.unreadable.get("1111111111111111.bin"), "malformed");
+  assert.deepEqual(a.sync.unusableFiles(), [{ name: "1111111111111111.bin", outcome: "malformed" }]);
   assert.equal(a.sync.status().code, "malformed-file");
   assert.equal(github.files.get("1111111111111111.bin").sha, "v1");
 });
@@ -669,17 +686,16 @@ test("a new secret's first write re-lists and stops if another device published 
   const b = device(github);
   // Both start in an empty repository; A's first round is held so B can publish in between.
   a.set("from A");
-  const realFetch = github.fetch;
   let holdA = true;
   let releaseA;
-  a.sync.fetch = async (url, init = {}) => {
+  a.interceptFetch(async (url, init, realFetch) => {
     // Hold A's first listing after it saved its new secret, i.e. the pull of its first round.
     if (holdA && init.method === "GET" && url.endsWith(`/contents/${APP}/devices`) && a.sync.settings) {
       holdA = false;
       await new Promise((resolve) => (releaseA = resolve));
     }
     return realFetch(url, init);
-  };
+  });
   const aConnect = a.sync.connect({ repo: REPO, token: TOKEN });
   for (let i = 0; !releaseA; i++) {
     assert.ok(i < 1000, "A's first round never reached its listing");
@@ -700,7 +716,7 @@ test("every write carries a counter one higher than the last, even after counter
   const a = device(github, { storage });
   await a.sync.connect({ repo: REPO, token: TOKEN });
   const name = `${a.sync.settings.deviceId}.bin`;
-  const counterOf = async () => (await a.sync.openSnapshot(name, new Uint8Array(github.files.get(name).bytes))).counter;
+  const counterOf = () => counterIn(github, a, name);
   assert.equal(await counterOf(), 1, "the first write is 1");
   a.set("two");
   await a.sync.sync();
@@ -728,20 +744,19 @@ test("a lower counter is reported as a rollback without lowering the remembered 
   a.set("two");
   await a.sync.sync();
   await b.sync.sync();
-  assert.equal(b.sync.highestCounters()[a.sync.settings.deviceId], 2);
+  assert.equal(highestRemembered(b, a), 2);
 
   // Someone with write access puts A's older file back.
   github.files.set(aName, { ...old, sha: "replayed" });
   github.version++;
   await b.sync.sync();
   assert.deepEqual([b.sync.status().state, b.sync.status().code], ["rollback", "rollback"]);
-  assert.equal(b.sync.highestCounters()[a.sync.settings.deviceId], 2, "not lowered");
+  assert.equal(highestRemembered(b, a), 2, "not lowered");
   assert.deepEqual(b.keys(), ["one", "two"], "nothing was lost by merging the old state");
 
   // A sees its own file rolled back and repairs it by publishing with a higher counter.
   await a.sync.sync();
-  const repaired = await a.sync.openSnapshot(aName, new Uint8Array(github.files.get(aName).bytes));
-  assert.equal(repaired.counter, 3);
+  assert.equal(await counterIn(github, a, aName), 3);
   await b.sync.sync();
   assert.equal(b.sync.status().state, "ok", "healthy again once a higher counter appears");
 
@@ -839,8 +854,7 @@ test("across a busy history a device writes only its own file and never deletes 
   await a.sync.connect({ repo: REPO, token: TOKEN });
   await join(a, b);
   stranger.sync.joinFromLink(linkFor(SECRET_X));
-  stranger.sync.save({ ...stranger.sync.settings, token: TOKEN });
-  await stranger.sync.sync(); // a file under another key
+  await stranger.sync.connect({ repo: REPO, token: TOKEN }); // a file under another key
   await tab.sync.start();
   for (const [d, key] of [[a, "two"], [b, "three"], [tab, "four"], [stranger, "five"]]) {
     d.set(key);
@@ -882,14 +896,16 @@ test("our own damaged or malformed file is held, not overwritten, until the user
     const name = `${a.sync.settings.deviceId}.bin`;
     github.files.set(name, { sha: "spoiled", bytes: spoil(github.files.get(name).bytes) });
     github.version++;
-    a.sync.known.clear(); // as after a reload: our own file is read again
-    a.set("more");
-    await a.sync.sync();
-    const status = a.sync.status();
+    a.sync.stop();
+    const reloaded = device(github, { storage: a.storage, doc: a.doc }); // a reload reads its own file again
+    await reloaded.sync.start();
+    reloaded.set("more");
+    await reloaded.sync.sync();
+    const status = reloaded.sync.status();
     assert.deepEqual([status.state, status.code, status.canReplace], ["own-file-unreadable", code, true], code);
     assert.equal(github.files.get(name).sha, "spoiled", `${code}: not overwritten`);
-    await a.sync.replaceOwnFile();
+    await reloaded.sync.replaceOwnFile();
     assert.notEqual(github.files.get(name).sha, "spoiled", `${code}: replaced on request`);
-    assert.equal(a.sync.status().state, "ok");
+    assert.equal(reloaded.sync.status().state, "ok");
   }
 });

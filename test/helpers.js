@@ -22,12 +22,18 @@ export function memoryStorage() {
 
 /** A device: a Yjs doc whose data is the map "items", synced by RepoSync through the fake. */
 export function device(github, { storage = memoryStorage(), appId = APP, project, doc = new Y.Doc() } = {}) {
-  const sync = new RepoSync({ appId, project, Y, doc, storage, fetch: github.fetch, backgroundSync: false });
+  // fetch goes through a handler the test can swap (interceptFetch), since RepoSync's own fetch is private.
+  let handler = github.fetch;
+  const fetch = (url, init) => handler(url, init);
+  const sync = new RepoSync({ appId, project, Y, doc, storage, fetch, backgroundSync: false });
   const items = doc.getMap("items");
   return {
     doc,
     sync,
     storage,
+    /** Route this device's requests through fn(url, init, realFetch) until restoreFetch(). */
+    interceptFetch: (fn) => (handler = (url, init = {}) => fn(url, init, github.fetch)),
+    restoreFetch: () => (handler = github.fetch),
     set: (key, value = true) => items.set(key, value),
     keys: () => [...items.keys()].sort(),
     get: (key) => items.get(key),
