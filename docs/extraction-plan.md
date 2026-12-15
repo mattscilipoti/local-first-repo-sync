@@ -45,7 +45,10 @@ a fallback until the owner deletes them.
 3. **Transport split:** `GitHubTransport` with verify, list, read, write, remove, optional history. **Done 2026-12-15:**
    `src/transports/github.js`; RepoSync and the CLI build no URLs. `RepoSync` takes a `transport` factory, and
    `test/transport-contract.test.mjs` is the list a new host's transport must pass.
-4. **Acceptance:** the §9 list as tests, run against the fake. Python check still passes.
+4. **Acceptance:** the §9 list as tests, run against the fake. Python check still passes. **Done 2026-12-15:** test
+   titles name the §9 items and rules they cover, and `test/spec-coverage.test.mjs` fails when an item or rule in
+   SPEC.md has no test. Mapping found R2, R6, R1 (across a busy history) and R3 for a damaged or malformed own
+   file untested; those tests were added and checked by breaking the code they guard.
 5. **CI and release:** `node --test` and `python3 test/verify_vectors.py` on Node 22, 24 and 26 (every supported line), Dependabot, tag publishes
    with provenance, `0.x`, README says experimental. Needs your approval first (outward-facing).
 6. **Public names** (`RepoSync`, `GitHubTransport`, error kinds): ask the owner before the first publish.

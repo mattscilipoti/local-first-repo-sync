@@ -99,7 +99,7 @@ test("a new device with its own data publishes it for the others", async () => {
   assert.deepEqual(a.keys(), ["only on B"]);
 });
 
-test("an idle round downloads nothing and writes nothing (R8)", async () => {
+test("an idle round downloads nothing and writes nothing (§9.3, R8)", async () => {
   const github = new FakeGitHub();
   const a = device(github);
   a.set("writing");
@@ -116,7 +116,7 @@ test("an idle round downloads nothing and writes nothing (R8)", async () => {
   assert.equal(github.calls[1].etag, '"v1"', "later checks are conditional");
 });
 
-test("changes that came from the repository are not pushed back (R8)", async () => {
+test("changes that came from the repository are not pushed back (§9.3, R8)", async () => {
   const github = new FakeGitHub();
   const a = device(github);
   const b = device(github);
@@ -131,7 +131,7 @@ test("changes that came from the repository are not pushed back (R8)", async () 
   assert.equal(github.count("PUT", /./), before);
 });
 
-test("two tabs of one device recover from a stale file version (R4)", async () => {
+test("two tabs of one device recover from a stale file version (§9.4, R4)", async () => {
   const github = new FakeGitHub();
   const storage = memoryStorage();
   const tab1 = device(github, { storage });
@@ -148,7 +148,7 @@ test("two tabs of one device recover from a stale file version (R4)", async () =
   assert.equal(tab2.sync.status().state, "ok");
 });
 
-test("a second stale-version failure ends the round without writing again (R4)", async () => {
+test("a second stale-version failure ends the round without writing again (§9.4, R4)", async () => {
   const github = new FakeGitHub();
   const a = device(github);
   await a.sync.connect({ repo: REPO, token: TOKEN });
@@ -182,7 +182,7 @@ test("a device with a different key cannot read the data and says so", async () 
   assert.match(status.message, /could not be (decrypted|read)/);
 });
 
-test("a new device cannot invent its own key for a repository that already has data (R5)", async () => {
+test("a new device cannot invent its own key for a repository that already has data (§9.8, R5)", async () => {
   const github = new FakeGitHub();
   const a = device(github);
   a.set("writing");
@@ -662,7 +662,7 @@ test("a recovery record for another app is refused before it is used (R9)", () =
   assert.equal(a.sync.settings, null, "nothing was saved");
 });
 
-test("a new secret's first write re-lists and stops if another device published meanwhile (R6, R7)", async () => {
+test("a new secret's first write re-lists and stops if another device published meanwhile (§9.8, R6, R7)", async () => {
   const github = new FakeGitHub();
   const a = device(github);
   const b = device(github);
@@ -693,7 +693,7 @@ test("a new secret's first write re-lists and stops if another device published 
   assert.equal(a.sync.settings.fresh, true);
 });
 
-test("every write carries a counter one higher than the last, even after counters are cleared (R11)", async () => {
+test("every write carries a counter one higher than the last, even after counters are cleared (§9.11, R11)", async () => {
   const github = new FakeGitHub();
   const storage = memoryStorage();
   const a = device(github, { storage });
@@ -715,7 +715,7 @@ test("every write carries a counter one higher than the last, even after counter
   assert.equal(await counterOf(), 3);
 });
 
-test("a lower counter is reported as a rollback without lowering the remembered one; an equal one is not (R12)", async () => {
+test("a lower counter is reported as a rollback without lowering the remembered one; an equal one is not (§9.11, R12)", async () => {
   const github = new FakeGitHub();
   const a = device(github);
   const b = device(github);
@@ -775,4 +775,120 @@ test("the browser hooks are injected: start() never touches window or document",
   assert.equal(github.count("GET", /devices$/), lists + 1, "waking pulls");
   sync.stop();
   assert.equal(unsubscribed, true);
+});
+
+// ── Gaps found when mapping the tests to SPEC.md (step 4) ─────────────────
+
+test("a new secret is 16 random bytes as 22 base64url characters, different on every device (R2)", async () => {
+  const github = new FakeGitHub();
+  const asked = [];
+  const randomBytes = (count) => {
+    asked.push(count);
+    return globalThis.crypto.getRandomValues(new Uint8Array(count));
+  };
+  const sync = new RepoSync({ appId: APP, Y, doc: new Y.Doc(), storage: memoryStorage(), fetch: github.fetch, randomBytes, autoSchedule: false });
+  await sync.connect({ repo: REPO, token: TOKEN });
+  const { secret } = sync.settings;
+  assert.match(secret, /^[A-Za-z0-9_-]{22}$/);
+  assert.equal(Buffer.from(secret, "base64url").length, 16, "128 bits");
+  assert.ok(asked.includes(16), "drawn from the random source, not chosen");
+  const other = device(new FakeGitHub());
+  await other.sync.connect({ repo: REPO, token: TOKEN });
+  assert.notEqual(other.sync.settings.secret, secret);
+});
+
+test("a secret is only ever created by connect(), never by joining, starting or syncing (§9.8, R6)", async () => {
+  const github = new FakeGitHub();
+  const idle = device(github);
+  assert.equal(idle.sync.start(), null, "nothing to start without settings");
+  await idle.sync.sync();
+  assert.equal(idle.sync.settings, null);
+  assert.equal(github.calls.length, 0, "and nothing was sent");
+
+  const joined = device(github);
+  joined.sync.joinFromHash(linkFor(SECRET_X));
+  await joined.sync.sync(); // no token yet: not configured, so nothing happens
+  assert.equal(joined.sync.settings.secret, SECRET_X, "the link's secret, not a new one");
+  assert.equal(joined.sync.settings.fresh, false, "R7's re-list is for created secrets only");
+
+  const restored = device(github);
+  restored.sync.joinFromRecord(buildRecord({ repo: REPO, project: APP, secret: SECRET_Y }, { appId: APP }));
+  assert.equal(restored.sync.settings.secret, SECRET_Y);
+  assert.equal(github.files.size, 0, "no device wrote anything");
+});
+
+test("across a busy history a device writes only its own file and never deletes (§9.7, R1)", async () => {
+  const github = new FakeGitHub();
+  const writes = new Map(); // device -> [{ method, path }]
+  const recording = (name) => ({
+    fetch: (url, init = {}) => {
+      if (init.method && init.method !== "GET") writes.get(name).push({ method: init.method, path: new URL(url).pathname });
+      return github.fetch(url, init);
+    },
+  });
+  const make = (name, options) => {
+    writes.set(name, []);
+    return device(recording(name), options);
+  };
+  const a = make("a");
+  const b = make("b");
+  const stranger = make("stranger");
+  const tab = make("a-tab", { storage: a.storage });
+  a.set("one");
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  await join(a, b);
+  stranger.sync.joinFromHash(linkFor(SECRET_X));
+  stranger.sync.save({ ...stranger.sync.settings, token: TOKEN });
+  await stranger.sync.sync(); // a file under another key
+  await tab.sync.start();
+  for (const [d, key] of [[a, "two"], [b, "three"], [tab, "four"], [stranger, "five"]]) {
+    d.set(key);
+    await d.sync.sync();
+  }
+  // b's file damaged and A's rolled back: neither tempts another device to "repair" it.
+  const bName = `${b.sync.settings.deviceId}.bin`;
+  const damaged = Buffer.from(github.files.get(bName).bytes);
+  damaged[damaged.length - 1] ^= 1;
+  github.files.set(bName, { sha: "damaged", bytes: damaged });
+  github.version++;
+  for (const d of [a, tab, stranger, b]) await d.sync.sync();
+  await b.sync.replaceOwnFile(); // b's explicit choice, for its own file
+  for (const d of [a, b, stranger]) await d.sync.sync();
+
+  for (const [name, d] of [["a", a], ["a-tab", tab], ["b", b], ["stranger", stranger]]) {
+    const own = `/repos/${REPO}/contents/${APP}/devices/${d.sync.settings.deviceId}.bin`;
+    assert.ok(writes.get(name).length > 0, `${name} wrote something`);
+    for (const write of writes.get(name)) {
+      assert.equal(write.method, "PUT", `${name} never deletes`);
+      assert.equal(write.path, own, `${name} writes only its own file`);
+    }
+  }
+});
+
+test("our own damaged or malformed file is held, not overwritten, until the user chooses to replace it (§9.5, R3)", async () => {
+  for (const [code, spoil] of [
+    ["own-file-damaged", (bytes) => {
+      const out = Buffer.from(bytes);
+      out[out.length - 1] ^= 1;
+      return out;
+    }],
+    ["own-file-malformed", () => Buffer.from([1, ...new Array(40).fill(0)])],
+  ]) {
+    const github = new FakeGitHub();
+    const a = device(github);
+    a.set("mine");
+    await a.sync.connect({ repo: REPO, token: TOKEN });
+    const name = `${a.sync.settings.deviceId}.bin`;
+    github.files.set(name, { sha: "spoiled", bytes: spoil(github.files.get(name).bytes) });
+    github.version++;
+    a.sync.known.clear(); // as after a reload: our own file is read again
+    a.set("more");
+    await a.sync.sync();
+    const status = a.sync.status();
+    assert.deepEqual([status.state, status.code, status.canReplace], ["own-file-unreadable", code, true], code);
+    assert.equal(github.files.get(name).sha, "spoiled", `${code}: not overwritten`);
+    await a.sync.replaceOwnFile();
+    assert.notEqual(github.files.get(name).sha, "spoiled", `${code}: replaced on request`);
+    assert.equal(a.sync.status().state, "ok");
+  }
 });

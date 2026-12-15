@@ -15,7 +15,7 @@ const v2 = load("v2.json");
 for (const [name, f] of [["reference", ref], ["package", pkg]]) {
 
   for (const p of v2.positive) {
-    test(`${name} v2 positive: ${p.name}`, async () => {
+    test(`${name} v2 positive (§9.1): ${p.name}`, async () => {
       const ctx = { appId: p.appId, project: p.project, deviceId: p.deviceId };
       assert.equal(hex(f.keyInfo(ctx)), p.keyInfoHex);
       assert.equal(hex(f.keyCheckInfo(ctx)), p.keyCheckInfoHex);
@@ -33,7 +33,7 @@ for (const [name, f] of [["reference", ref], ["package", pkg]]) {
   }
 
   for (const n of v2.negative) {
-    test(`${name} v2 negative: ${n.name}`, async () => {
+    test(`${name} v2 negative (§9.1): ${n.name}`, async () => {
       const result = await f.open({ secret: n.secret, appId: n.appId, project: n.project, deviceId: n.deviceId, file: unhex(n.fileHex) });
       assert.equal(result.outcome, n.expect);
       assert.equal(result.plaintext, undefined);
