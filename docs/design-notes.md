@@ -636,3 +636,26 @@ opt-in integration test against a real repository, the golden v1 fixture for ext
 repository is generated from today's encryption and checked against it), and the Squirrel Tracks working-tree
 changes made after `f25a716`, which were not read for this section.
 
+
+## 19. Telemetry and OpenTelemetry (decided 2026-12-15)
+
+**Decision:** no telemetry in the package for now. Use the simplest thing that meets a real need, and add
+OpenTelemetry only when an app has a collector and a question it answers. For "why didn't this device sync?", the
+first tool is a local, on-device view built from `status()` and its codes, not a backend: this design has none.
+
+**Rules for any telemetry, whoever adds it** (the package later, or an app today):
+
+- **Never:** the secret, the token, a link, a recovery record, or any plaintext state.
+- **Not by default:** repository name, project, device ids, file names and shas. They are the metadata the host
+  already sees (SPEC.md §10); a collector should not learn them too.
+- **Fine:** outcome and error codes (`conflict`, `rate-limited`, `wrong-key`, `rollback`, ...), counts, durations,
+  byte sizes, HTTP status.
+
+**Watch out today:** an app that turns on OpenTelemetry's automatic `fetch` instrumentation will typically record
+every GitHub request URL, which contains the repository name, the project and each device's file name. Such an app
+should filter or redact those spans.
+
+**What to keep, so adding it later is cheap:** the `transport` factory (a tracing wrapper around a transport sees
+every host call without touching the core), `sync()` as one round with a clear start and end (one span per round),
+and the stable codes on errors and `status()`. If it is added, depend only on `@opentelemetry/api` as an optional
+peer dependency, behind its own export, so apps that do not use it pay nothing.

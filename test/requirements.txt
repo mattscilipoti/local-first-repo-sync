@@ -1,0 +1,3 @@
+# For test/verify_vectors.py in CI. Pinned so a run is repeatable; Dependabot (pip, /test) proposes updates.
+# The devcontainer uses Debian's python3-cryptography instead, so the vectors are checked against two versions.
+cryptography==51.0.1
