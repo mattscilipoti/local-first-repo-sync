@@ -1,5 +1,5 @@
-// The package's public entry. The names here are working names: they become API at the first publish,
-// so the owner decides them before then (docs/extraction-plan.md, step 6).
+// The package's public entry. The names were settled with the owner on 2026-12-15 (docs/extraction-plan.md,
+// step 6; the naming rule is in AGENTS.md); renaming one now breaks every app that uses it.
 export { RepoSync } from "./repo-sync.js";
 export { RepoSyncError } from "./errors.js";
 export { GitHubTransport } from "./transports/github.js";
