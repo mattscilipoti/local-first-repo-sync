@@ -34,11 +34,17 @@ a fallback until the owner deletes them.
    key-check value (§4) and the rollback counter (§5, R11-R12) are in the spec, the reference code, the vectors and
    the Python check. Regenerating the vectors is stable.
 2. **Port the code** from `3301357` (`github-sync.js`, `recovery.js`, `devices.cjs`, `fake-github.cjs` and their
-   tests) as ESM + CJS, then change it to v2: HKDF key, AAD, `appId` and `project` options, `repo=` link,
-   `/2` record. Keep the fake at the `fetch` level.
+   tests), then change it to v2: HKDF key, AAD, `appId` and `project` options, `repo=` link,
+   `/2` record. Keep the fake at the `fetch` level. **Ported 2026-12-15, not yet committed:** `src/repo-sync.js`,
+   `src/recovery.js`, `src/cli/devices.js`, `src/testing/fake-github.js`, with tests in `test/`, including the §9
+   items the old suite lacked (R7, R11-R12, outcomes, two apps in one repo, R10). ESM only, Node >= 22.12: Node 20
+   reached end of life on 2026-04-30 and 22.12+ can `require()` ESM, so the CJS build is dropped (owner to confirm).
+   `port/3301357/` holds the unchanged originals as a baseline and is deleted once the port is committed.
+   Squirrel Tracks' own `docs/stage-2-extraction-plan.md` (pushed 2026-12-15) is superseded by this file: the owner
+   confirmed v2-only on 2026-12-15. Use it only for facts about the code.
 3. **Transport split:** `GitHubTransport` with verify, list, read, write, remove, optional history.
 4. **Acceptance:** the §9 list as tests, run against the fake. Python check still passes.
-5. **CI and release:** `node --test` and `python3 test/verify_vectors.py` on Node 20 and 22, Dependabot, tag publishes
+5. **CI and release:** `node --test` and `python3 test/verify_vectors.py` on Node 22, 24 and 26 (every supported line), Dependabot, tag publishes
    with provenance, `0.x`, README says experimental. Needs your approval first (outward-facing).
 6. **Public names** (`RepoSync`, `GitHubTransport`, error kinds): ask the owner before the first publish.
 7. **Squirrel Tracks swap** (its own session): replace the local copies, then run export, new sync, import. The owner
