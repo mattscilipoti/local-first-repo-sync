@@ -15,7 +15,7 @@
 import { HKDF_SALT, IV_BYTES, KEY_CHECK_BYTES, TAG_BYTES } from "./format.js";
 import { validAppId, validProject, validRepo, validSecret } from "./names.js";
 
-export const RECORD_SCHEMA = "local-first-recovery/2";
+export const RECOVERY_RECORD_SCHEMA = "local-first-recovery/2";
 
 // What each known format version means. R10: every parameter comes from the version, never from the
 // record's own `format` fields, which are descriptive only.
@@ -34,10 +34,10 @@ const FORMATS = {
 const ROOT_LABEL = "(repository root)"; // how toText() shows an empty project; never a valid project name
 
 /** The record for the current settings ({ repo, project, secret }). */
-export function buildRecord(settings, { appId, appUrl = "", now = new Date() } = {}) {
-  if (!validAppId(appId)) throw new Error("buildRecord needs the app's appId.");
+export function buildRecoveryRecord(settings, { appId, appUrl = "", now = new Date() } = {}) {
+  if (!validAppId(appId)) throw new Error("buildRecoveryRecord needs the app's appId.");
   return {
-    schema: RECORD_SCHEMA,
+    schema: RECOVERY_RECORD_SCHEMA,
     app: appId,
     appUrl,
     host: "github",
@@ -50,12 +50,12 @@ export function buildRecord(settings, { appId, appUrl = "", now = new Date() } =
   };
 }
 
-export function recordToJSON(record) {
+export function recoveryRecordToJSON(record) {
   return JSON.stringify(record, null, 2);
 }
 
-/** A readable version for printing or a password manager note. parseRecord() reads it back. */
-export function recordToText(record) {
+/** A readable version for printing or a password manager note. parseRecoveryRecord() reads it back. */
+export function recoveryRecordToText(record) {
   const f = FORMATS[record.format?.version] ?? record.format ?? {};
   return [
     `Recovery record for ${record.app}`,
@@ -76,20 +76,20 @@ export function recordToText(record) {
   ].join("\n");
 }
 
-/** Parse and validate a record (JSON text, the text of recordToText(), or an object). Throws a plain-language Error. */
-export function parseRecord(input) {
+/** Parse and validate a record (JSON text, the text of recoveryRecordToText(), or an object). Throws a plain-language Error. */
+export function parseRecoveryRecord(input) {
   let record = input;
   if (typeof input === "string") {
     try {
       record = JSON.parse(input);
     } catch {
-      record = parseRecordText(input);
+      record = parseRecoveryRecordText(input);
       if (!record)
         throw new Error("That is not a recovery record. Use the downloaded .json file, or the text from Copy as text.");
     }
   }
   // R9: refuse a schema or format version we do not know.
-  if (!record || record.schema !== RECORD_SCHEMA)
+  if (!record || record.schema !== RECOVERY_RECORD_SCHEMA)
     throw new Error("That is not a recovery record, or it is from a newer app version.");
   const expected = FORMATS[record.format?.version];
   if (!expected) throw new Error("The recovery record uses a file format this app cannot read.");
@@ -107,8 +107,9 @@ export function parseRecord(input) {
   return record;
 }
 
-/** Read the layout written by recordToText(); null when it does not look like one. */
-export function parseRecordText(text) {
+/** Read the layout written by recoveryRecordToText(); null when it does not look like one. */
+// Not exported: parseRecoveryRecord() accepts this text too.
+function parseRecoveryRecordText(text) {
   // [ \t] rather than \s, so an empty value never swallows the next line.
   const field = (label) => new RegExp(`^[ \\t]*${label}:[ \\t]*(.*?)[ \\t]*$`, "mi").exec(text)?.[1];
   const repo = field("Repository");
@@ -117,7 +118,7 @@ export function parseRecordText(text) {
   const version = Number(/^\d+/.exec(field("Format") || "")?.[0]);
   const project = field("Project") ?? "";
   return {
-    schema: RECORD_SCHEMA,
+    schema: RECOVERY_RECORD_SCHEMA,
     app: field("App") || "",
     appUrl: field("App URL") || "",
     host: field("Host") || "github",
@@ -139,26 +140,26 @@ export const CHALLENGE_SIZE = 4;
  * read the saved copy without the app displaying the whole secret again. Returns 1-based positions,
  * ascending. randomInt(n) returns an integer from 0 to n-1.
  */
-export function challenge(secret, randomInt) {
+export function pickChallengePositions(secret, randomInt) {
   const positions = new Set();
   while (positions.size < Math.min(CHALLENGE_SIZE, secret.length)) positions.add(randomInt(secret.length) + 1);
   return [...positions].sort((a, b) => a - b);
 }
 
-export function checkAnswer(secret, positions, answer) {
+export function checkChallengeAnswer(secret, positions, answer) {
   const given = String(answer || "").replace(/\s+/g, "");
   return given.length === positions.length && positions.every((position, i) => secret[position - 1] === given[i]);
 }
 
 // ── Backup files ────────────────────────────────────────────────────────────
-// A backup is a magic line, one line of JSON metadata, then the app's raw state. A bare state with no
-// magic line is accepted too. An app whose older exports used another magic line passes it in `magics`.
+// A backup is a header line, one line of JSON metadata, then the app's raw state. A bare state with no
+// header line is accepted too. An app whose older exports used another header line passes it in `headers`.
 
-export const BACKUP_MAGIC = "local-first-backup/1\n";
+export const BACKUP_HEADER = "local-first-backup/1\n";
 
 export function wrapBackup(state, { app, now = new Date(), version = "" } = {}) {
   const header = new TextEncoder().encode(
-    `${BACKUP_MAGIC}${JSON.stringify({ app, createdAt: now.toISOString(), appVersion: version })}\n`,
+    `${BACKUP_HEADER}${JSON.stringify({ app, createdAt: now.toISOString(), appVersion: version })}\n`,
   );
   const out = new Uint8Array(header.length + state.length);
   out.set(header, 0);
@@ -167,15 +168,15 @@ export function wrapBackup(state, { app, now = new Date(), version = "" } = {}) 
 }
 
 /** { meta, state }; meta is null for a bare backup. */
-export function unwrapBackup(bytes, { magics = [BACKUP_MAGIC] } = {}) {
-  for (const magicText of magics) {
-    const magic = new TextEncoder().encode(magicText);
-    if (!magic.every((byte, i) => bytes[i] === byte)) continue;
-    const end = bytes.indexOf(0x0a, magic.length);
+export function unwrapBackup(bytes, { headers = [BACKUP_HEADER] } = {}) {
+  for (const headerText of headers) {
+    const header = new TextEncoder().encode(headerText);
+    if (!header.every((byte, i) => bytes[i] === byte)) continue;
+    const end = bytes.indexOf(0x0a, header.length);
     if (end < 0) throw new Error("That backup file is damaged.");
     let meta;
     try {
-      meta = JSON.parse(new TextDecoder().decode(bytes.slice(magic.length, end)));
+      meta = JSON.parse(new TextDecoder().decode(bytes.slice(header.length, end)));
     } catch {
       throw new Error("That backup file is damaged.");
     }
@@ -194,7 +195,7 @@ export class RecoveryReminder {
   constructor({ storage, appId }) {
     if (!validAppId(appId)) throw new Error("RecoveryReminder needs the app's appId.");
     this.storage = storage;
-    this.key = `${appId}:recovery-status`;
+    this.key = `${appId}:recovery-reminder`;
   }
 
   /** { verifiedAt, snoozedUntil } as ISO strings. */

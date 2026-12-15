@@ -18,7 +18,7 @@
 import * as format from "./format.js";
 import { RepoSyncError, textFor } from "./errors.js";
 import { devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "./names.js";
-import { parseRecord, RECORD_SCHEMA } from "./recovery.js";
+import { parseRecoveryRecord, RECOVERY_RECORD_SCHEMA } from "./recovery.js";
 import { GitHubTransport } from "./transports/github.js";
 
 export { RepoSyncError };
@@ -40,13 +40,13 @@ export class RepoSync {
     fetch,
     randomBytes,
     subtle,
-    autoSchedule = true,
+    backgroundSync = true,
     now = () => new Date(),
     isHidden = () => false,
-    onWake = null,
+    subscribeToWake = null,
     messages = {},
-    origin = "repo-sync",
-    transport = (options) => new GitHubTransport(options),
+    repositoryOrigin = "repo-sync",
+    createTransport = (options) => new GitHubTransport(options),
   } = {}) {
     // appId is part of the key and the authenticated data (SPEC.md §2), so a missing or wrong one would
     // make every file unreadable. Refuse at construction rather than at the first sync.
@@ -56,9 +56,9 @@ export class RepoSync {
     if (!validProject(this.defaultProject)) throw new Error(`"${this.defaultProject}" is not a valid project.`);
     // Storage keys are namespaced by appId, so two apps on one origin never share settings.
     this.keys = {
-      settings: `${appId}:sync`,
+      connection: `${appId}:sync-connection`, // repo, project, secret, token: never log or export it
       deviceId: `${appId}:device-id`,
-      counters: `${appId}:counters`,
+      highestCounters: `${appId}:highest-counters`,
     };
     this.Y = Y;
     this.doc = doc;
@@ -66,13 +66,13 @@ export class RepoSync {
     this.fetch = fetch || ((...args) => globalThis.fetch(...args));
     this.randomBytes = randomBytes || ((count) => globalThis.crypto.getRandomValues(new Uint8Array(count)));
     this.subtle = subtle || globalThis.crypto?.subtle;
-    this.autoSchedule = autoSchedule;
+    this.backgroundSync = backgroundSync;
     this.now = now;
     this.isHidden = isHidden;
-    this.onWake = onWake;
+    this.subscribeToWake = subscribeToWake;
     this.text = textFor(messages);
-    this.makeTransport = transport; // ({ repo, token, fetch, text }) => a transport; GitHub by default
-    this.origin = origin; // marks merges from the repository, so they are not pushed back (R8)
+    this.makeTransport = createTransport; // ({ repo, token, fetch, text }) => a transport; GitHub by default
+    this.repositoryOrigin = repositoryOrigin; // marks merges from the repository, so they are not pushed back (R8)
     this.listeners = [];
     this.running = false;
     this.busy = false;
@@ -114,10 +114,10 @@ export class RepoSync {
 
   // ── Settings ─────────────────────────────────────────────────────────────
 
-  /** { repo, project, secret, token, deviceId, fresh } or null when not set up. */
+  /** { repo, project, secret, token, deviceId, newSecretUnwritten } or null when not set up. */
   get settings() {
     try {
-      const saved = JSON.parse(this.storage.getItem(this.keys.settings));
+      const saved = JSON.parse(this.storage.getItem(this.keys.connection));
       if (!validRepo(saved?.repo) || !validSecret(saved.secret) || !validProject(saved.project)) return null;
       return {
         repo: saved.repo,
@@ -126,7 +126,7 @@ export class RepoSync {
         token: typeof saved.token === "string" && saved.token ? saved.token : null,
         deviceId: this.deviceId(),
         // This device created the secret and has not written yet: R7 applies to its first write.
-        fresh: saved.fresh === true,
+        newSecretUnwritten: saved.newSecretUnwritten === true,
       };
     } catch {
       return null;
@@ -148,8 +148,8 @@ export class RepoSync {
     return Boolean(settings && !settings.token);
   }
 
-  save({ repo, project, secret, token = null, fresh = false }) {
-    this.storage.setItem(this.keys.settings, JSON.stringify({ repo, project, secret, token, fresh }));
+  save({ repo, project, secret, token = null, newSecretUnwritten = false }) {
+    this.storage.setItem(this.keys.connection, JSON.stringify({ repo, project, secret, token, newSecretUnwritten }));
   }
 
   /** 16 random bytes, base64url without padding: the 22-character secret of SPEC.md §2 (R2). */
@@ -204,7 +204,7 @@ export class RepoSync {
       project,
       token,
       secret: same ? existing.secret : this.newSecret(),
-      fresh: same ? existing.fresh : true,
+      newSecretUnwritten: same ? existing.newSecretUnwritten : true,
     });
     await this.start(); // the first round, so problems show up straight away
     return info;
@@ -217,18 +217,19 @@ export class RepoSync {
   }
 
   /** The link another device opens (SPEC.md §7). It carries the repository and key, never the token or appId. */
-  link(base) {
+  syncLink(baseUrl) {
     const settings = this.settings;
     if (!settings) return null;
-    const params = { repo: settings.repo };
+    const params = { repo: settings.repo }; // SPEC.md §7 order: repo, project, secret
     if (settings.project) params.project = settings.project;
     params.secret = settings.secret;
-    return `${base}#${new URLSearchParams(params)}`;
+    return `${baseUrl}#${new URLSearchParams(params)}`;
   }
 
-  /** Join from a page's location.hash. Returns true when it held a valid link. */
-  joinFromHash(hash) {
-    const params = new URLSearchParams(String(hash || "").replace(/^#/, ""));
+  /** Join from a sync link: the whole link, or only its "#..." part (location.hash). True when it was valid. */
+  joinFromLink(link) {
+    const text = String(link || "");
+    const params = new URLSearchParams(text.includes("#") ? text.slice(text.indexOf("#") + 1) : text);
     const repo = params.get("repo");
     const secret = params.get("secret");
     const project = params.get("project") ?? ""; // no project means the repository root (SPEC.md §7)
@@ -250,15 +251,15 @@ export class RepoSync {
   joinFromRecord(record) {
     let parsed;
     try {
-      parsed = parseRecord(record); // R9, R10: unknown or contradictory records are never used
+      parsed = parseRecoveryRecord(record); // R9, R10: unknown or contradictory records are never used
     } catch {
-      throw this.fail(record?.schema === RECORD_SCHEMA ? "record-invalid" : "record-unsupported", { kind: "input" });
+      throw this.fail(record?.schema === RECOVERY_RECORD_SCHEMA ? "record-invalid" : "record-unsupported", { kind: "input" });
     }
     // The appId is part of the key, so another app's record could never read this app's files.
     if (parsed.app !== this.appId) throw this.fail("record-wrong-app", { kind: "input" });
     const params = { repo: parsed.repo, project: parsed.project, secret: parsed.secret };
-    if (!this.joinFromHash(`#${new URLSearchParams(params)}`)) throw this.fail("record-invalid", { kind: "input" });
-    // joinFromHash stops sync when the key changes; resume if we still have a token.
+    if (!this.joinFromLink(`#${new URLSearchParams(params)}`)) throw this.fail("record-invalid", { kind: "input" });
+    // joinFromLink stops sync when the key changes; resume if we still have a token.
     if (this.isConfigured()) this.start();
     return true;
   }
@@ -267,7 +268,7 @@ export class RepoSync {
   disconnect() {
     this.stop();
     this.resetState();
-    this.storage.removeItem(this.keys.settings);
+    this.storage.removeItem(this.keys.connection);
     this.notify();
   }
 
@@ -290,7 +291,7 @@ export class RepoSync {
 
   // ── Encryption (format v2, src/format.js) ────────────────────────────────
 
-  async encrypt(state, counter) {
+  async sealSnapshot(state, counter) {
     const { secret, project, deviceId } = this.settings;
     return format.seal({
       secret,
@@ -305,7 +306,7 @@ export class RepoSync {
   }
 
   /** Open a snapshot by its file name. Returns format.open's { outcome, counter?, plaintext? }. */
-  async readFile(name, bytes) {
+  async openSnapshot(name, bytes) {
     const { secret, project } = this.settings;
     return format.open({
       secret,
@@ -318,34 +319,35 @@ export class RepoSync {
   }
 
   // ── Counters (SPEC.md §5, R11-R12) ───────────────────────────────────────
-  // The highest counter seen per device, kept per (repository, project): a counter from another
-  // dataset means nothing here. Best effort, as the spec says: clearing storage forgets it.
+  // R12: a reader "remembers the highest counter it has seen for each deviceId", including this device's own
+  // writes. Kept per (repository, project): a counter from another dataset means nothing here. Best effort, as
+  // the spec says: clearing storage forgets it, which can miss a rollback but never invents one.
 
-  dataset() {
+  datasetKey() {
     const { repo, project } = this.settings;
     return JSON.stringify([repo, project]);
   }
 
-  counters() {
+  highestCounters() {
     try {
-      const saved = JSON.parse(this.storage.getItem(this.keys.counters));
-      if (saved?.dataset === this.dataset() && saved.seen && typeof saved.seen === "object") return saved.seen;
+      const saved = JSON.parse(this.storage.getItem(this.keys.highestCounters));
+      if (saved?.dataset === this.datasetKey() && saved.highest && typeof saved.highest === "object") return saved.highest;
     } catch {
       // unreadable: start again, which can only miss a rollback, never cause a false one
     }
     return {};
   }
 
-  /** Remember a counter for a device. True when it is lower than one already seen: a rollback. */
-  noteCounter(deviceId, counter) {
-    const seen = this.counters();
-    const highest = Number.isSafeInteger(seen[deviceId]) ? seen[deviceId] : 0;
-    if (counter < highest) return true; // R12: report it, and never lower the remembered value
-    if (counter > highest) {
-      seen[deviceId] = counter;
-      this.storage.setItem(this.keys.counters, JSON.stringify({ dataset: this.dataset(), seen }));
+  /** Record a counter read or written for a device. { rollback: true } when it is below the highest one. */
+  recordCounter(deviceId, counter) {
+    const highest = this.highestCounters();
+    const before = Number.isSafeInteger(highest[deviceId]) ? highest[deviceId] : 0;
+    if (counter < before) return { rollback: true }; // R12: report it, and never lower the remembered value
+    if (counter > before) {
+      highest[deviceId] = counter;
+      this.storage.setItem(this.keys.highestCounters, JSON.stringify({ dataset: this.datasetKey(), highest }));
     }
-    return false; // an equal counter is not a rollback: two tabs can write the same value
+    return { rollback: false }; // an equal counter is not a rollback: two tabs can write the same value
   }
 
   // ── Syncing ──────────────────────────────────────────────────────────────
@@ -377,7 +379,7 @@ export class RepoSync {
         else this.unreadable.set(file.name, skip.kind);
         continue;
       }
-      const result = await this.readFile(file.name, await transport.read(this.dir, file.name));
+      const result = await this.openSnapshot(file.name, await transport.read(this.dir, file.name));
       if (result.outcome !== "ok") {
         // newer: never read as ours, never overwritten. The others: kept and reported (R3).
         if (result.outcome === "newer") this.newer.add(file.name);
@@ -386,7 +388,7 @@ export class RepoSync {
         continue;
       }
       this.skipped.delete(file.name);
-      if (this.noteCounter(file.name.slice(0, 16), result.counter)) {
+      if (this.recordCounter(file.name.slice(0, 16), result.counter).rollback) {
         this.rollbacks.add(file.name);
         // R12: our own file went back; publishing again with a higher counter repairs it.
         if (file.name === ownName) this.dirty = true;
@@ -394,7 +396,7 @@ export class RepoSync {
         this.rollbacks.delete(file.name);
       }
       // Merging even a rolled-back state is harmless: the merge is idempotent (SPEC.md §1).
-      this.Y.applyUpdate(this.doc, result.plaintext, this.origin);
+      this.Y.applyUpdate(this.doc, result.plaintext, this.repositoryOrigin);
       this.known.set(file.name, file.sha);
       changed = true;
     }
@@ -438,16 +440,16 @@ export class RepoSync {
     const transport = this.transport();
     // R7: a device that created its secret lists again right before its first write, and stops if
     // another device has published meanwhile. It narrows the race; R6 is the real guard.
-    if (settings.fresh && !this.ownSha) {
+    if (settings.newSecretUnwritten && !this.ownSha) {
       const { files } = await transport.list(this.dir);
       const others = snapshotsOf(files).filter((file) => file.name !== name);
       if (others.length) throw this.fail("repo-has-data");
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const seen = this.changeCount;
+      const changesBefore = this.changeCount;
       // R11: one more than the highest counter written or read from our own file (read in pull()).
-      const counter = (this.counters()[deviceId] ?? 0) + 1;
-      const content = await this.encrypt(this.Y.encodeStateAsUpdate(this.doc), counter);
+      const counter = (this.highestCounters()[deviceId] ?? 0) + 1;
+      const content = await this.sealSnapshot(this.Y.encodeStateAsUpdate(this.doc), counter);
       let written;
       try {
         written = await transport.write(this.dir, name, content, {
@@ -466,10 +468,10 @@ export class RepoSync {
       }
       this.ownSha = written.sha;
       this.known.set(name, this.ownSha);
-      this.noteCounter(deviceId, counter);
+      this.recordCounter(deviceId, counter);
       this.rollbacks.delete(name);
-      if (settings.fresh) this.save({ ...this.settings, fresh: false });
-      if (this.changeCount === seen) this.dirty = false;
+      if (settings.newSecretUnwritten) this.save({ ...this.settings, newSecretUnwritten: false });
+      if (this.changeCount === changesBefore) this.dirty = false; // edits made while writing still need a write
       this.replaceOwn = false;
       this.lastPush = this.now();
       return;
@@ -504,7 +506,7 @@ export class RepoSync {
   }
 
   schedulePush(delay = RepoSync.PUSH_DELAY_MS) {
-    if (!this.autoSchedule) return;
+    if (!this.backgroundSync) return;
     clearTimeout(this.pushTimer);
     this.pushTimer = setTimeout(() => this.sync(), delay);
   }
@@ -514,21 +516,21 @@ export class RepoSync {
     if (!this.isConfigured() || this.running) return null;
     this.running = true;
     this.onUpdate = (_update, origin) => {
-      if (origin === this.origin) return;
+      if (origin === this.repositoryOrigin) return;
       this.changeCount++;
       this.dirty = true;
       this.lastLocalChange = this.now();
       this.schedulePush();
     };
     this.doc.on("update", this.onUpdate);
-    if (this.autoSchedule) {
+    if (this.backgroundSync) {
       const wake = () => {
         if (!this.isHidden()) this.sync();
       };
       this.interval = setInterval(wake, RepoSync.POLL_MS);
       // Pull when the page becomes visible or the network returns (SPEC.md §6, Round). The app
       // supplies the hooks; see browserHooks() in src/browser.js.
-      this.offWake = this.onWake ? this.onWake(wake) : null;
+      this.unsubscribeWake = this.subscribeToWake ? this.subscribeToWake(wake) : null;
     }
     return this.sync();
   }
@@ -539,21 +541,22 @@ export class RepoSync {
     this.doc.off("update", this.onUpdate);
     clearTimeout(this.pushTimer);
     clearInterval(this.interval);
-    this.offWake?.();
-    this.offWake = null;
+    this.unsubscribeWake?.();
+    this.unsubscribeWake = null;
   }
 
   // ── Status ───────────────────────────────────────────────────────────────
 
   /**
-   * { state, code, message }. state is one of: off, needs-token, syncing, ok, offline, error,
-   * needs-update, own-file-unreadable (with canReplace) or rollback. code names the message, so an
+   * { state, code, message }. state is one of: not-set-up, needs-token, syncing, ok (this device's last round
+   * worked; it does not claim every device agrees), offline, error, needs-app-update, own-file-unreadable (with
+   * canReplace) or rollback. code names the message, so an
    * app can show its own text.
    */
   status() {
     const settings = this.settings;
     const say = (state, code, extra = {}, details = {}) => ({ state, code, message: this.text(code, details), ...extra });
-    if (!settings) return { state: "off", code: "off", message: "" };
+    if (!settings) return { state: "not-set-up", code: "not-set-up", message: "" };
     if (!settings.token) return say("needs-token", "needs-token");
     if (this.error)
       return {
@@ -563,7 +566,7 @@ export class RepoSync {
       };
     const ownName = `${settings.deviceId}.bin`;
     const own = this.ownFileProblem();
-    if (own?.reason === "newer") return say("needs-update", "own-file-newer");
+    if (own?.reason === "newer") return say("needs-app-update", "own-file-newer");
     if (own) {
       if (own.reason === "damaged") return say("own-file-unreadable", "own-file-damaged", { canReplace: true });
       if (own.reason === "malformed") return say("own-file-unreadable", "own-file-malformed", { canReplace: true });
@@ -574,7 +577,7 @@ export class RepoSync {
       if (othersWrongKey && !othersRead) return say("own-file-unreadable", "key-mismatch", { canReplace: false });
       return say("own-file-unreadable", othersRead ? "own-file-old-key" : "own-file-unchecked", { canReplace: true });
     }
-    if (this.newer.size) return say("needs-update", "newer-file");
+    if (this.newer.size) return say("needs-app-update", "newer-file");
     if (this.unreadable.size) {
       const of = (outcome) => [...this.unreadable].filter(([, o]) => o === outcome).map(([name]) => name);
       const wrongKey = of("wrong-key");

@@ -3,7 +3,7 @@
 export { RepoSync } from "./repo-sync.js";
 export { RepoSyncError } from "./errors.js";
 export { GitHubTransport } from "./transports/github.js";
-export { MESSAGES } from "./messages.js";
+export { DEFAULT_MESSAGES } from "./messages.js";
 export { browserHooks } from "./browser.js";
 export * from "./recovery.js";
 export * as names from "./names.js";

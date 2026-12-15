@@ -19,8 +19,8 @@ import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as Y from "yjs";
 import { open } from "../format.js";
-import { DEVICE_FILE, devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "../names.js";
-import { parseRecord, wrapBackup } from "../recovery.js";
+import { SNAPSHOT_FILE, devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "../names.js";
+import { parseRecoveryRecord, wrapBackup } from "../recovery.js";
 import { GitHubTransport } from "../transports/github.js";
 
 const USAGE = `Usage:
@@ -88,8 +88,8 @@ export function parseArgs(argv) {
     } else if (flagNames[arg]) parsed.flags[flagNames[arg]] = true;
     else if (arg.startsWith("-")) throw new Error(`Unknown option ${arg}`);
     else if (!parsed.command) parsed.command = arg;
-    else if (validRepo(arg) && !DEVICE_FILE.test(arg) && !parsed.repo) parsed.repo = arg;
-    else if (DEVICE_FILE.test(arg) || /^[0-9a-f]{16}$/.test(arg)) parsed.names.push(arg.endsWith(".bin") ? arg : `${arg}.bin`);
+    else if (validRepo(arg) && !SNAPSHOT_FILE.test(arg) && !parsed.repo) parsed.repo = arg;
+    else if (SNAPSHOT_FILE.test(arg) || /^[0-9a-f]{16}$/.test(arg)) parsed.names.push(arg.endsWith(".bin") ? arg : `${arg}.bin`);
     else throw new Error(`Do not understand "${arg}".`);
   }
   return parsed;
@@ -236,7 +236,7 @@ export async function run({ argv, env = process.env, fetch = globalThis.fetch, s
   let record = null;
   if (args.flags.record) {
     try {
-      record = parseRecord(readFileSync(args.flags.record, "utf8"));
+      record = parseRecoveryRecord(readFileSync(args.flags.record, "utf8"));
     } catch (error) {
       out(`Recovery record: ${error.message}`);
       return 2;

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import * as Y from "yjs";
 import { RepoSync } from "../src/repo-sync.js";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
-import { buildRecord, parseRecord, recordToJSON, recordToText, wrapBackup, unwrapBackup } from "../src/recovery.js";
+import { buildRecoveryRecord, parseRecoveryRecord, recoveryRecordToJSON, recoveryRecordToText, wrapBackup, unwrapBackup } from "../src/recovery.js";
 import * as format from "../src/format.js";
 import { APP, SECRET_X, SECRET_Y, SECRET_Z, device, join, linkFor, memoryStorage } from "./helpers.js";
 
@@ -174,7 +174,7 @@ test("a device with a different key cannot read the data and says so", async () 
   a.set("writing");
   await a.sync.connect({ repo: REPO, token: TOKEN });
   const stranger = device(github);
-  stranger.sync.joinFromHash(linkFor(SECRET_X)); // a different key
+  stranger.sync.joinFromLink(linkFor(SECRET_X)); // a different key
   await stranger.sync.connect({ repo: REPO, token: TOKEN });
   assert.deepEqual(stranger.keys(), []);
   const status = stranger.sync.status();
@@ -203,7 +203,7 @@ test("a device that set up with the wrong key recovers by joining with the right
   a.set("from A");
   b.set("from B");
   await a.sync.connect({ repo: REPO, token: TOKEN });
-  b.sync.joinFromHash(linkFor(SECRET_Y)); // B went its own way
+  b.sync.joinFromLink(linkFor(SECRET_Y)); // B went its own way
   await b.sync.connect({ repo: REPO, token: TOKEN });
   await a.sync.sync();
   assert.equal(a.sync.status().state, "error");
@@ -228,12 +228,13 @@ test("joining from a link keeps the token and app id out of the link and asks fo
   const github = new FakeGitHub();
   const a = device(github);
   await a.sync.connect({ repo: REPO, token: TOKEN });
-  const link = a.sync.link("https://example.org/app/");
+  const link = a.sync.syncLink("https://example.org/app/");
   assert.match(link, new RegExp(`^https://example\\.org/app/#repo=me%2Fsync-data&project=${APP}&secret=`));
   assert.equal(link.includes(TOKEN), false);
 
   const b = device(github);
-  assert.equal(b.sync.joinFromHash(link.slice(link.indexOf("#"))), true);
+  assert.equal(b.sync.joinFromLink(link.slice(link.indexOf("#"))), true, "the #... part alone");
+  assert.equal(device(github).sync.joinFromLink(link), true, "or the whole link");
   assert.equal(b.sync.needsToken(), true);
   assert.equal(b.sync.isConfigured(), false);
   assert.equal(b.sync.status().state, "needs-token");
@@ -248,7 +249,7 @@ test("joining from a link keeps the token and app id out of the link and asks fo
     `#repo=${REPO}&secret=${secret}&host=gitlab`, // a host this version does not support
     `#repo=${REPO}&secret=${secret}x`, // 23 characters
   ])
-    assert.equal(b.sync.joinFromHash(hash), false, hash);
+    assert.equal(b.sync.joinFromLink(hash), false, hash);
 });
 
 test("disconnecting forgets the repository, key and token but not the data", async () => {
@@ -258,8 +259,8 @@ test("disconnecting forgets the repository, key and token but not the data", asy
   await a.sync.connect({ repo: REPO, token: TOKEN });
   a.sync.disconnect();
   assert.equal(a.sync.settings, null);
-  assert.equal(a.sync.status().state, "off");
-  assert.equal(a.storage.getItem(`${APP}:sync`), null);
+  assert.equal(a.sync.status().state, "not-set-up");
+  assert.equal(a.storage.getItem(`${APP}:sync-connection`), null);
   assert.deepEqual(a.keys(), ["writing"]);
   a.set("more");
   const puts = github.count("PUT", /./);
@@ -331,9 +332,9 @@ test("a device keeps its id across a disconnect, so rejoining reuses its file na
   const a = device(github);
   await a.sync.connect({ repo: REPO, token: TOKEN });
   const id = a.sync.settings.deviceId;
-  const link = a.sync.link("https://example.org/");
+  const link = a.sync.syncLink("https://example.org/");
   a.sync.disconnect();
-  a.sync.joinFromHash(link.slice(link.indexOf("#")));
+  a.sync.joinFromLink(link.slice(link.indexOf("#")));
   assert.equal(a.sync.settings.deviceId, id);
 });
 
@@ -375,7 +376,7 @@ test("a newer-version file is never read as ours or overwritten (§9.6, R3)", as
   github.version++;
   a.set("more");
   await a.sync.sync();
-  assert.deepEqual([a.sync.status().state, a.sync.status().code], ["needs-update", "own-file-newer"]);
+  assert.deepEqual([a.sync.status().state, a.sync.status().code], ["needs-app-update", "own-file-newer"]);
   assert.equal(github.files.get(name).sha, "newer-sha", "left alone");
   await a.sync.replaceOwnFile(); // not allowed for a newer file
   assert.equal(github.files.get(name).sha, "newer-sha");
@@ -395,13 +396,13 @@ test("the own-file message says whether this device's key or the file is at faul
   const github = new FakeGitHub();
   const b = device(github);
   const a = device(github);
-  b.sync.joinFromHash(linkFor(SECRET_X));
+  b.sync.joinFromLink(linkFor(SECRET_X));
   await b.sync.connect({ repo: REPO, token: TOKEN }); // B's file under X
-  a.sync.joinFromHash(linkFor(SECRET_Z));
+  a.sync.joinFromLink(linkFor(SECRET_Z));
   await a.sync.connect({ repo: REPO, token: TOKEN }); // A's file under Z
 
   // B moves to a third key: it can read nothing, its own file included.
-  b.sync.joinFromHash(linkFor(SECRET_Y));
+  b.sync.joinFromLink(linkFor(SECRET_Y));
   await b.sync.sync();
   let status = b.sync.status();
   assert.equal(status.state, "own-file-unreadable");
@@ -409,7 +410,7 @@ test("the own-file message says whether this device's key or the file is at faul
   assert.equal(status.code, "key-mismatch");
 
   // B takes A's key: A's file reads, only B's own old file is stale.
-  b.sync.joinFromHash(linkFor(SECRET_Z));
+  b.sync.joinFromLink(linkFor(SECRET_Z));
   await b.sync.sync();
   status = b.sync.status();
   assert.equal(status.canReplace, true);
@@ -428,7 +429,7 @@ test("an app can replace the text of any message, keyed by its code", async () =
     doc: new Y.Doc(),
     storage: memoryStorage(),
     fetch: github.fetch,
-    autoSchedule: false,
+    backgroundSync: false,
     messages: { ok: "Alles synchron", "invalid-repo": "Bitte owner/name eingeben." },
   });
   await assert.rejects(sync.connect({ repo: "x", token: TOKEN }), { message: "Bitte owner/name eingeben." });
@@ -441,10 +442,10 @@ test("restoring from a recovery record resumes syncing when a token is already s
   const a = device(github);
   const b = device(github);
   await a.sync.connect({ repo: REPO, token: TOKEN });
-  b.sync.joinFromHash(linkFor(SECRET_Y)); // a different secret
+  b.sync.joinFromLink(linkFor(SECRET_Y)); // a different secret
   b.sync.save({ ...b.sync.settings, token: TOKEN });
   b.sync.start();
-  b.sync.joinFromRecord(buildRecord(a.sync.settings, { appId: APP }));
+  b.sync.joinFromRecord(buildRecoveryRecord(a.sync.settings, { appId: APP }));
   assert.equal(b.sync.running, true, "sync was restarted after the key changed");
   b.sync.stop();
 });
@@ -455,7 +456,7 @@ test("a failed confirmed replace does not leave the replace permission behind", 
   const b = device(github);
   b.set("mine");
   await a.sync.connect({ repo: REPO, token: TOKEN });
-  b.sync.joinFromHash(linkFor(SECRET_Y));
+  b.sync.joinFromLink(linkFor(SECRET_Y));
   await b.sync.connect({ repo: REPO, token: TOKEN });
   b.sync.disconnect();
   await join(a, b);
@@ -517,12 +518,12 @@ test("a project folder keeps files apart, travels in the link and the recovery r
   assert.deepEqual(b.keys(), ["writing"]);
 
   // The record names the project, and restoring from it picks the project back up.
-  const record = buildRecord(a.sync.settings, { appId: APP });
+  const record = buildRecoveryRecord(a.sync.settings, { appId: APP });
   assert.equal(record.project, "shared/notes");
   const c = device(github);
-  c.sync.joinFromRecord(parseRecord(recordToJSON(record)));
+  c.sync.joinFromRecord(parseRecoveryRecord(recoveryRecordToJSON(record)));
   assert.equal(c.sync.settings.project, "shared/notes");
-  assert.equal(parseRecord(recordToText(record)).project, "shared/notes");
+  assert.equal(parseRecoveryRecord(recoveryRecordToText(record)).project, "shared/notes");
 });
 
 test("a device on the repository root uses devices/, and bad folder names are refused", async () => {
@@ -531,10 +532,10 @@ test("a device on the repository root uses devices/, and bad folder names are re
   await a.sync.connect({ repo: REPO, token: TOKEN, project: "" });
   assert.equal(a.sync.dir, "devices");
   assert.equal(a.sync.settings.project, "");
-  assert.doesNotMatch(a.sync.link("https://example.org/"), /project/);
-  assert.equal(buildRecord(a.sync.settings, { appId: APP }).project, "");
+  assert.doesNotMatch(a.sync.syncLink("https://example.org/"), /project/);
+  assert.equal(buildRecoveryRecord(a.sync.settings, { appId: APP }).project, "");
   await assert.rejects(a.sync.connect({ repo: REPO, token: TOKEN, project: "../x" }), { code: "invalid-project" });
-  assert.equal(a.sync.joinFromHash(linkFor("s".repeat(22), { project: "../x" })), false);
+  assert.equal(a.sync.joinFromLink(linkFor("s".repeat(22), { project: "../x" })), false);
 });
 
 test("a new device uses the app's folder without being asked", async () => {
@@ -543,7 +544,7 @@ test("a new device uses the app's folder without being asked", async () => {
   await a.sync.connect({ repo: REPO, token: TOKEN });
   assert.equal(a.sync.settings.project, APP);
   assert.equal(a.sync.dir, `${APP}/devices`);
-  assert.match(a.sync.link("https://example.org/"), new RegExp(`project=${APP}`));
+  assert.match(a.sync.syncLink("https://example.org/"), new RegExp(`project=${APP}`));
   assert.equal(github.files.size, 1);
 });
 
@@ -556,12 +557,12 @@ test("a fresh browser restores everything from the saved record and a replacemen
 
   // The user saved the record (as text, the way a password manager holds it) and then lost every
   // browser. The old token is revoked; a new one is made.
-  const saved = recordToText(buildRecord(a.sync.settings, { appId: APP }));
+  const saved = recoveryRecordToText(buildRecoveryRecord(a.sync.settings, { appId: APP }));
   github.token = "github_pat_" + "r".repeat(30);
 
   const fresh = device(github); // a new browser: no settings, no data
   assert.equal(fresh.sync.settings, null);
-  fresh.sync.joinFromRecord(parseRecord(saved));
+  fresh.sync.joinFromRecord(parseRecoveryRecord(saved));
   assert.equal(fresh.sync.needsToken(), true, "the record carries no token");
   await fresh.sync.connect({ repo: REPO, token: github.token });
   assert.equal(fresh.sync.status().state, "ok");
@@ -594,7 +595,7 @@ test("wrong key, tampered and swapped files are told apart and none is overwritt
 
   // A file under another key fails the key check: wrong-key.
   const other = device(github);
-  other.sync.joinFromHash(linkFor(SECRET_X));
+  other.sync.joinFromLink(linkFor(SECRET_X));
   other.sync.save({ ...other.sync.settings, token: TOKEN });
   await other.sync.sync();
   // A's file copied under a third device's name: the key check matches, the AAD does not.
@@ -653,7 +654,7 @@ test("two apps sharing one repository in different projects neither read nor tou
 
 test("a recovery record for another app is refused before it is used (R9)", () => {
   const a = device(new FakeGitHub());
-  const record = buildRecord({ repo: REPO, project: APP, secret: SECRET_X }, { appId: "other-app" });
+  const record = buildRecoveryRecord({ repo: REPO, project: APP, secret: SECRET_X }, { appId: "other-app" });
   assert.throws(() => a.sync.joinFromRecord(record), { code: "record-wrong-app" });
   assert.throws(() => a.sync.joinFromRecord({ ...record, app: APP, format: { ...record.format, kdf: "PBKDF2-SHA256" } }), {
     code: "record-invalid",
@@ -690,7 +691,7 @@ test("a new secret's first write re-lists and stops if another device published 
   await aConnect;
   assert.equal(a.sync.status().code, "repo-has-data", "A did not write under its own new key");
   assert.equal(github.files.size, 1);
-  assert.equal(a.sync.settings.fresh, true);
+  assert.equal(a.sync.settings.newSecretUnwritten, true);
 });
 
 test("every write carries a counter one higher than the last, even after counters are cleared (§9.11, R11)", async () => {
@@ -699,7 +700,7 @@ test("every write carries a counter one higher than the last, even after counter
   const a = device(github, { storage });
   await a.sync.connect({ repo: REPO, token: TOKEN });
   const name = `${a.sync.settings.deviceId}.bin`;
-  const counterOf = async () => (await a.sync.readFile(name, new Uint8Array(github.files.get(name).bytes))).counter;
+  const counterOf = async () => (await a.sync.openSnapshot(name, new Uint8Array(github.files.get(name).bytes))).counter;
   assert.equal(await counterOf(), 1, "the first write is 1");
   a.set("two");
   await a.sync.sync();
@@ -707,7 +708,7 @@ test("every write carries a counter one higher than the last, even after counter
 
   // Local counters lost (cleared storage, a reinstall that kept the id): a new instance reads its own
   // file's counter before writing, so it never goes backwards.
-  storage.removeItem(`${APP}:counters`);
+  storage.removeItem(`${APP}:highest-counters`);
   const again = device(github, { storage, doc: a.doc });
   await again.sync.start();
   again.set("three");
@@ -727,19 +728,19 @@ test("a lower counter is reported as a rollback without lowering the remembered 
   a.set("two");
   await a.sync.sync();
   await b.sync.sync();
-  assert.equal(b.sync.counters()[a.sync.settings.deviceId], 2);
+  assert.equal(b.sync.highestCounters()[a.sync.settings.deviceId], 2);
 
   // Someone with write access puts A's older file back.
   github.files.set(aName, { ...old, sha: "replayed" });
   github.version++;
   await b.sync.sync();
   assert.deepEqual([b.sync.status().state, b.sync.status().code], ["rollback", "rollback"]);
-  assert.equal(b.sync.counters()[a.sync.settings.deviceId], 2, "not lowered");
+  assert.equal(b.sync.highestCounters()[a.sync.settings.deviceId], 2, "not lowered");
   assert.deepEqual(b.keys(), ["one", "two"], "nothing was lost by merging the old state");
 
   // A sees its own file rolled back and repairs it by publishing with a higher counter.
   await a.sync.sync();
-  const repaired = await a.sync.readFile(aName, new Uint8Array(github.files.get(aName).bytes));
+  const repaired = await a.sync.openSnapshot(aName, new Uint8Array(github.files.get(aName).bytes));
   assert.equal(repaired.counter, 3);
   await b.sync.sync();
   assert.equal(b.sync.status().state, "ok", "healthy again once a higher counter appears");
@@ -762,7 +763,7 @@ test("the browser hooks are injected: start() never touches window or document",
     storage: memoryStorage(),
     fetch: github.fetch,
     isHidden: () => false,
-    onWake: (callback) => {
+    subscribeToWake: (callback) => {
       wakeCallback = callback;
       return () => (unsubscribed = true);
     },
@@ -786,7 +787,7 @@ test("a new secret is 16 random bytes as 22 base64url characters, different on e
     asked.push(count);
     return globalThis.crypto.getRandomValues(new Uint8Array(count));
   };
-  const sync = new RepoSync({ appId: APP, Y, doc: new Y.Doc(), storage: memoryStorage(), fetch: github.fetch, randomBytes, autoSchedule: false });
+  const sync = new RepoSync({ appId: APP, Y, doc: new Y.Doc(), storage: memoryStorage(), fetch: github.fetch, randomBytes, backgroundSync: false });
   await sync.connect({ repo: REPO, token: TOKEN });
   const { secret } = sync.settings;
   assert.match(secret, /^[A-Za-z0-9_-]{22}$/);
@@ -806,13 +807,13 @@ test("a secret is only ever created by connect(), never by joining, starting or 
   assert.equal(github.calls.length, 0, "and nothing was sent");
 
   const joined = device(github);
-  joined.sync.joinFromHash(linkFor(SECRET_X));
+  joined.sync.joinFromLink(linkFor(SECRET_X));
   await joined.sync.sync(); // no token yet: not configured, so nothing happens
   assert.equal(joined.sync.settings.secret, SECRET_X, "the link's secret, not a new one");
-  assert.equal(joined.sync.settings.fresh, false, "R7's re-list is for created secrets only");
+  assert.equal(joined.sync.settings.newSecretUnwritten, false, "R7's re-list is for created secrets only");
 
   const restored = device(github);
-  restored.sync.joinFromRecord(buildRecord({ repo: REPO, project: APP, secret: SECRET_Y }, { appId: APP }));
+  restored.sync.joinFromRecord(buildRecoveryRecord({ repo: REPO, project: APP, secret: SECRET_Y }, { appId: APP }));
   assert.equal(restored.sync.settings.secret, SECRET_Y);
   assert.equal(github.files.size, 0, "no device wrote anything");
 });
@@ -837,7 +838,7 @@ test("across a busy history a device writes only its own file and never deletes 
   a.set("one");
   await a.sync.connect({ repo: REPO, token: TOKEN });
   await join(a, b);
-  stranger.sync.joinFromHash(linkFor(SECRET_X));
+  stranger.sync.joinFromLink(linkFor(SECRET_X));
   stranger.sync.save({ ...stranger.sync.settings, token: TOKEN });
   await stranger.sync.sync(); // a file under another key
   await tab.sync.start();

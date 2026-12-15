@@ -1,11 +1,11 @@
 // The browser hooks RepoSync needs, kept out of the core so the core never touches globals.
 // Usage: new RepoSync({ ...browserHooks(), appId, Y, doc, storage: localStorage })
 
-/** { isHidden, onWake } for a browser window: sync when the page becomes visible or the network returns. */
+/** { isHidden, subscribeToWake } for a browser window: sync when the page becomes visible or the network returns. */
 export function browserHooks(win = globalThis) {
   return {
     isHidden: () => Boolean(win.document?.hidden),
-    onWake(callback) {
+    subscribeToWake(callback) {
       const onVisible = () => {
         if (!win.document.hidden) callback();
       };

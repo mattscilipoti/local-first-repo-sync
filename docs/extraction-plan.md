@@ -52,7 +52,19 @@ a fallback until the owner deletes them.
 5. **CI and release:** `node --test` and `python3 test/verify_vectors.py` on Node 22, 24 and 26 (every supported line), Dependabot, tag publishes
    with provenance, `0.x`, README says experimental. Needs your approval first (outward-facing).
 6. **Public names** (`RepoSync`, `GitHubTransport`, error kinds): ask the owner before the first publish.
-7. **Squirrel Tracks swap** (its own session): replace the local copies, then run export, new sync, import. The owner
+7. **Squirrel Tracks swap** (its own session): replace the local copies, then run export, new sync, import.
+   What changes for it, beyond the v2 format: `GitHubSync` is `RepoSync` with a required `appId`
+   (`squirrel-tracks`); `autoSchedule` is `backgroundSync`; the visibility and online hooks come from
+   `browserHooks()`; `joinFromHash` is `joinFromLink` (a whole link or its `#...` part); `link(base)` is
+   `syncLink(baseUrl)`; status `off` is `not-set-up` and `needs-update` is `needs-app-update`, and every status and
+   error carries a `code` its UI can key off instead of the English text, which it can replace via `messages`;
+   merges are tagged with origin `repo-sync` (option `repositoryOrigin`), where Squirrel Tracks used `github`.
+   Recovery: the `Recovery` class becomes functions (`buildRecoveryRecord`, `parseRecoveryRecord`,
+   `recoveryRecordToText`, `pickChallengePositions`, `checkChallengeAnswer`) and `RecoveryReminder`; old
+   `ETTBACKUP1` exports import with `unwrapBackup(bytes, { headers: ["ETTBACKUP1\n", BACKUP_HEADER] })`. Storage
+   keys are new (`squirrel-tracks:sync-connection`, `:device-id`, `:highest-counters`, `:recovery-reminder`), which is
+   right for a fresh v2 sync: the old `ettGithubSync` settings are left alone. The CLI is `local-first-repo-sync`
+   with `--app squirrel-tracks` and `REPO_SYNC_LINK`. The owner
    re-runs the real two-device sync on a throwaway repo first, since the fake cannot show empty-repo, history or
    rate-limit behaviour.
 

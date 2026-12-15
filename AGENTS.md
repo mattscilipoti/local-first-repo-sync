@@ -26,7 +26,12 @@ These apply to every AI model and tool in this repo. Read [README.md](README.md)
 - **Ask before anything outward-facing:** pushing, publishing to npm, creating or renaming the GitHub repository,
   changing its settings. The GitHub repository, the package and this folder are all named `local-first-repo-sync`.
 - **Scheduled checks cost no AI usage.** Use Dependabot and plain scripts, not scheduled AI runs.
-- **Explain why in comments**, for the owner. Name functions and scripts for what they do.
+- **Explain why in comments**, for the owner.
+- **Call things what they are.** Name a thing for what it holds or guarantees, not for how it was obtained
+  (`highest-counters`, not `seen-counters`). Choose the name that rules out the plausible misreading, and one that
+  is true in every case, not only the common one. Where the spec's wording pulls another way, quote it in a comment
+  and keep the name precise. Names stored on devices or in files (storage keys, file headers, record schemas) are
+  the costliest to change: settle them before any app uses them. Background: `docs/design-notes.md` §13.
 - **Rules for AI are for every model:** write them here, not in a tool-specific file, unless the owner names a tool.
 
 ## Devcontainer rules (for every AI model and tool)

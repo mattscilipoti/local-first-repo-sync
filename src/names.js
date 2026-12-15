@@ -3,11 +3,11 @@
 export const APP_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const DEVICE_ID = /^[0-9a-f]{16}$/;
 export const SECRET = /^[A-Za-z0-9_-]{22}$/;
-export const DEVICE_FILE = /^[0-9a-f]{16}\.bin$/;
+export const SNAPSHOT_FILE = /^[0-9a-f]{16}\.bin$/;
 export const DIR = "devices";
 
 /** The snapshots in a directory listing: only names like 0123456789abcdef.bin count (SPEC.md §3). */
-export const snapshotsOf = (files) => files.filter((file) => DEVICE_FILE.test(file.name));
+export const snapshotsOf = (files) => files.filter((file) => SNAPSHOT_FILE.test(file.name));
 
 export const validAppId = (appId) => typeof appId === "string" && APP_ID.test(appId);
 export const validDeviceId = (id) => typeof id === "string" && DEVICE_ID.test(id);

@@ -5,7 +5,7 @@
 
 const list = (names) => names.join(", ");
 
-export const MESSAGES = {
+export const DEFAULT_MESSAGES = {
   // Input
   "invalid-repo": 'Enter the repository as "owner/name".',
   "invalid-project":
@@ -19,7 +19,7 @@ export const MESSAGES = {
   "rate-limited": "GitHub's rate limit was reached. It will recover on its own.",
   forbidden: 'The token is not allowed to do that. Give it "Contents: Read and write" on this repository.',
   "not-found": "Repository not found, or the token has no access to it.",
-  http: ({ status, action }) => `GitHub returned an error (${status}) while trying to ${action}.`,
+  "host-error": ({ status, action }) => `GitHub returned an error (${status}) while trying to ${action}.`,
   "read-only-token":
     'The token can read this repository but not write to it. Give it "Contents: Read and write".',
   conflict: "The synced file changed on GitHub while this device was saving it. It will be merged and saved again.",

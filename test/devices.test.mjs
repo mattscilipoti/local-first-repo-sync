@@ -7,14 +7,14 @@ import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { run, parseArgs, parseLink } from "../src/cli/devices.js";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
-import { buildRecord, recordToJSON, unwrapBackup } from "../src/recovery.js";
+import { buildRecoveryRecord, recoveryRecordToJSON, unwrapBackup } from "../src/recovery.js";
 import { APP, SECRET_Z, device, keysOfState, linkFor } from "./helpers.js";
 
 /** A real app device syncing into the fake repository. */
 async function appDevice(github, { secret } = {}) {
   const d = device(github);
   d.set("writing");
-  if (secret) d.sync.joinFromHash(linkFor(secret));
+  if (secret) d.sync.joinFromLink(linkFor(secret));
   await d.sync.connect({ repo: REPO, token: TOKEN });
   return d;
 }
@@ -23,13 +23,13 @@ async function appDevice(github, { secret } = {}) {
 async function scenario() {
   const github = new FakeGitHub();
   const a = await appDevice(github);
-  const link = a.sync.link("https://example.org/");
+  const link = a.sync.syncLink("https://example.org/");
   const b = device(github);
-  b.sync.joinFromHash(link.slice(link.indexOf("#")));
+  b.sync.joinFromLink(link.slice(link.indexOf("#")));
   await b.sync.connect({ repo: REPO, token: TOKEN });
   // The stray device has a different key; connect() would refuse (R5), so it joins by its own link.
   const stray = device(github);
-  stray.sync.joinFromHash(linkFor(SECRET_Z));
+  stray.sync.joinFromLink(linkFor(SECRET_Z));
   stray.sync.save({ ...stray.sync.settings, token: TOKEN });
   await stray.sync.sync();
   return { github, link, names: [...github.files.keys()] };
@@ -254,13 +254,13 @@ test("recover works from a recovery record file and refuses a wrong key", async 
   const dir = tempDir();
   const secret = new URLSearchParams(link.slice(link.indexOf("#") + 1)).get("secret");
   const record = joinPath(dir, "record.json");
-  writeFileSync(record, recordToJSON(buildRecord({ repo: REPO, project: APP, secret }, { appId: APP })));
+  writeFileSync(record, recoveryRecordToJSON(buildRecoveryRecord({ repo: REPO, project: APP, secret }, { appId: APP })));
   const out = joinPath(dir, "ok.backup");
   const ok = await runCli(["recover", "--record", record, "--out", out], { github });
   assert.equal(ok.code, 0, ok.output);
 
   const wrong = joinPath(dir, "wrong.json");
-  writeFileSync(wrong, recordToJSON(buildRecord({ repo: REPO, project: APP, secret: "q".repeat(22) }, { appId: APP })));
+  writeFileSync(wrong, recoveryRecordToJSON(buildRecoveryRecord({ repo: REPO, project: APP, secret: "q".repeat(22) }, { appId: APP })));
   const bad = await runCli(["recover", "--record", wrong, "--out", joinPath(dir, "no")], { github });
   assert.equal(bad.code, 1);
   assert.match(bad.output, /No file could be read/);
@@ -286,7 +286,7 @@ test("recover --at returns the repository as it was at an older date or commit",
   d.set("mistake");
   await d.sync.sync(); // commit on the 21st
   step = 2;
-  const env = { REPO_SYNC_LINK: d.sync.link("https://example.org/") };
+  const env = { REPO_SYNC_LINK: d.sync.syncLink("https://example.org/") };
   const dir = tempDir();
 
   const head = joinPath(dir, "head.backup");
@@ -326,7 +326,7 @@ test("list and recover work inside a project folder named by the link", async ()
   const d = device(github, { project: "shared/notes" });
   d.set("writing");
   await d.sync.connect({ repo: REPO, token: TOKEN });
-  const link = d.sync.link("https://example.org/");
+  const link = d.sync.syncLink("https://example.org/");
   assert.match(link, /project=shared%2Fnotes/);
 
   const listed = await runCli(["list", REPO, "--app", APP], { github, env: { REPO_SYNC_LINK: link } });

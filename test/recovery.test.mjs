@@ -4,12 +4,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
 import {
-  buildRecord,
-  parseRecord,
-  recordToJSON,
-  recordToText,
-  challenge,
-  checkAnswer,
+  buildRecoveryRecord,
+  parseRecoveryRecord,
+  recoveryRecordToJSON,
+  recoveryRecordToText,
+  pickChallengePositions,
+  checkChallengeAnswer,
   RecoveryReminder,
   wrapBackup,
   unwrapBackup,
@@ -19,7 +19,7 @@ import { APP, device, memoryStorage } from "./helpers.js";
 const settings = { repo: REPO, project: APP, secret: "s".repeat(22) };
 
 test("a record round-trips through JSON and describes format v2", () => {
-  const record = buildRecord(settings, { appId: APP, appUrl: "https://example.org/", now: new Date("2026-11-25T10:00:00Z") });
+  const record = buildRecoveryRecord(settings, { appId: APP, appUrl: "https://example.org/", now: new Date("2026-11-25T10:00:00Z") });
   assert.equal(record.schema, "local-first-recovery/2");
   assert.equal(record.createdAt, "2026-11-25T10:00:00.000Z");
   assert.equal(record.keyGeneration, 1);
@@ -32,48 +32,48 @@ test("a record round-trips through JSON and describes format v2", () => {
     tagBytes: 16,
     keyCheckBytes: 4,
   });
-  assert.deepEqual(parseRecord(recordToJSON(record)), record);
-  assert.match(recordToText(record), /Secret:\s+s{22}/);
+  assert.deepEqual(parseRecoveryRecord(recoveryRecordToJSON(record)), record);
+  assert.match(recoveryRecordToText(record), /Secret:\s+s{22}/);
 });
 
 test("bad, missing or newer records are refused in plain language (R9)", () => {
-  const good = buildRecord(settings, { appId: APP });
-  assert.throws(() => parseRecord("{nope"), /not a recovery record/);
-  assert.throws(() => parseRecord({}), /not a recovery record/);
-  assert.throws(() => parseRecord({ ...good, schema: "local-first-recovery/1" }), /newer/);
-  assert.throws(() => parseRecord({ ...good, schema: "local-first-recovery/3" }), /newer/);
-  assert.throws(() => parseRecord({ ...good, repo: "nonsense" }), /repository/);
-  assert.throws(() => parseRecord({ ...good, secret: "short" }), /secret/);
-  assert.throws(() => parseRecord({ ...good, project: "../x" }), /project/);
-  assert.throws(() => parseRecord({ ...good, app: "Not An App" }), /app/);
-  assert.throws(() => parseRecord({ ...good, host: "gitlab" }), /host/);
-  assert.throws(() => parseRecord({ ...good, format: { version: 3 } }), /format/);
-  assert.throws(() => parseRecord({ ...good, keyGeneration: 2 }), /key version/);
+  const good = buildRecoveryRecord(settings, { appId: APP });
+  assert.throws(() => parseRecoveryRecord("{nope"), /not a recovery record/);
+  assert.throws(() => parseRecoveryRecord({}), /not a recovery record/);
+  assert.throws(() => parseRecoveryRecord({ ...good, schema: "local-first-recovery/1" }), /newer/);
+  assert.throws(() => parseRecoveryRecord({ ...good, schema: "local-first-recovery/3" }), /newer/);
+  assert.throws(() => parseRecoveryRecord({ ...good, repo: "nonsense" }), /repository/);
+  assert.throws(() => parseRecoveryRecord({ ...good, secret: "short" }), /secret/);
+  assert.throws(() => parseRecoveryRecord({ ...good, project: "../x" }), /project/);
+  assert.throws(() => parseRecoveryRecord({ ...good, app: "Not An App" }), /app/);
+  assert.throws(() => parseRecoveryRecord({ ...good, host: "gitlab" }), /host/);
+  assert.throws(() => parseRecoveryRecord({ ...good, format: { version: 3 } }), /format/);
+  assert.throws(() => parseRecoveryRecord({ ...good, keyGeneration: 2 }), /key version/);
 });
 
 test("a record whose format contradicts its version is refused, so it cannot steer key derivation (§9.10, R10)", () => {
-  const good = buildRecord(settings, { appId: APP });
+  const good = buildRecoveryRecord(settings, { appId: APP });
   for (const [field, value] of [
     ["kdf", "PBKDF2-SHA256"],
     ["salt", "squirrel-tracks-github-sync-v1"],
     ["cipher", "AES-128-GCM"],
     ["ivBytes", 16],
   ])
-    assert.throws(() => parseRecord({ ...good, format: { ...good.format, [field]: value } }), new RegExp(field));
+    assert.throws(() => parseRecoveryRecord({ ...good, format: { ...good.format, [field]: value } }), new RegExp(field));
   // Fields left out are fine: they are descriptive only, and the version alone decides.
-  assert.equal(parseRecord({ ...good, format: { version: 2 } }).format.version, 2);
+  assert.equal(parseRecoveryRecord({ ...good, format: { version: 2 } }).format.version, 2);
 });
 
 test("the challenge checks a few characters without showing the secret", () => {
   const secret = "abcdefghijklmnopqrstuv";
   let n = 0;
-  const positions = challenge(secret, () => (n += 5) % secret.length);
+  const positions = pickChallengePositions(secret, () => (n += 5) % secret.length);
   assert.equal(positions.length, 4);
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
   const right = positions.map((p) => secret[p - 1]).join("");
-  assert.equal(checkAnswer(secret, positions, right), true);
-  assert.equal(checkAnswer(secret, positions, right.split("").reverse().join("")), false);
-  assert.equal(checkAnswer(secret, positions, ""), false);
+  assert.equal(checkChallengeAnswer(secret, positions, right), true);
+  assert.equal(checkChallengeAnswer(secret, positions, right.split("").reverse().join("")), false);
+  assert.equal(checkChallengeAnswer(secret, positions, ""), false);
 });
 
 test("reminders: due until verified, quiet when snoozed, due again after 90 days", () => {
@@ -87,7 +87,7 @@ test("reminders: due until verified, quiet when snoozed, due again after 90 days
   reminder.markVerified(day);
   assert.equal(reminder.due(new Date(day.getTime() + 30 * 86400000)), false);
   assert.equal(reminder.due(new Date(day.getTime() + 91 * 86400000)), true);
-  assert.doesNotMatch(storage.getItem(`${APP}:recovery-status`), /secret/);
+  assert.doesNotMatch(storage.getItem(`${APP}:recovery-reminder`), /secret/);
 });
 
 test("a fresh browser restores everything from the record and a new token", async () => {
@@ -95,7 +95,7 @@ test("a fresh browser restores everything from the record and a new token", asyn
   const a = device(github);
   a.set("hoard acorns");
   await a.sync.connect({ repo: REPO, token: TOKEN });
-  const record = buildRecord(a.sync.settings, { appId: APP });
+  const record = buildRecoveryRecord(a.sync.settings, { appId: APP });
 
   const fresh = device(github); // everything else is lost
   await assert.rejects(
@@ -103,7 +103,7 @@ test("a fresh browser restores everything from the record and a new token", asyn
     /already holds data/,
     "without the record the repository cannot be joined",
   );
-  fresh.sync.joinFromRecord(parseRecord(recordToJSON(record)));
+  fresh.sync.joinFromRecord(parseRecoveryRecord(recoveryRecordToJSON(record)));
   assert.equal(fresh.sync.needsToken(), true);
   await fresh.sync.connect({ repo: REPO, token: TOKEN });
   assert.equal(fresh.sync.status().state, "ok");
@@ -127,26 +127,26 @@ test("a record for an unsupported version is refused by joinFromRecord", () => {
 });
 
 test("the text from Copy as text can be pasted back to restore", () => {
-  const record = buildRecord(
+  const record = buildRecoveryRecord(
     { repo: REPO, project: APP, secret: "kpU7NPAJrkV3XLKc8iAZbA" },
     { appId: APP, appUrl: "http://localhost:5000/", now: new Date("2026-11-25T21:10:19.675Z") },
   );
-  assert.deepEqual(parseRecord(recordToText(record)), record);
+  assert.deepEqual(parseRecoveryRecord(recoveryRecordToText(record)), record);
   // Only the key-value lines, as a user might select them.
-  const lines = recordToText(record).split("\n").slice(3, 12).join("\n");
-  assert.equal(parseRecord(lines).secret, "kpU7NPAJrkV3XLKc8iAZbA");
+  const lines = recoveryRecordToText(record).split("\n").slice(3, 12).join("\n");
+  assert.equal(parseRecoveryRecord(lines).secret, "kpU7NPAJrkV3XLKc8iAZbA");
   // An empty project and an empty app URL survive the text form too.
-  const root = buildRecord({ ...record, project: "" }, { appId: APP, now: new Date(record.createdAt) });
-  assert.deepEqual(parseRecord(recordToText(root)), root);
+  const root = buildRecoveryRecord({ ...record, project: "" }, { appId: APP, now: new Date(record.createdAt) });
+  assert.deepEqual(parseRecoveryRecord(recoveryRecordToText(root)), root);
 });
 
 test("a damaged status does not switch the reminder off", () => {
-  const map = new Map([[`${APP}:recovery-status`, '{"verifiedAt":"garbage","snoozedUntil":"x"}']]);
+  const map = new Map([[`${APP}:recovery-reminder`, '{"verifiedAt":"garbage","snoozedUntil":"x"}']]);
   const storage = { getItem: (k) => map.get(k) ?? null, setItem: () => {} };
   assert.equal(new RecoveryReminder({ storage, appId: APP }).due(new Date("2026-12-12")), true);
 });
 
-test("a backup carries its metadata; bare states and an app's older magic line are accepted", () => {
+test("a backup carries its metadata; bare states and an app's older header line are accepted", () => {
   const state = new Uint8Array([1, 2, 3]);
   const now = new Date("2026-12-15T00:00:00Z");
   const { meta, state: back } = unwrapBackup(wrapBackup(state, { app: APP, now, version: "1.2" }));
@@ -154,6 +154,6 @@ test("a backup carries its metadata; bare states and an app's older magic line a
   assert.deepEqual(back, state);
   assert.deepEqual(unwrapBackup(state), { meta: null, state });
   const older = new Uint8Array([...new TextEncoder().encode('OLDAPP1\n{"app":"x"}\n'), 9]);
-  assert.deepEqual(unwrapBackup(older, { magics: ["OLDAPP1\n"] }), { meta: { app: "x" }, state: new Uint8Array([9]) });
+  assert.deepEqual(unwrapBackup(older, { headers: ["OLDAPP1\n"] }), { meta: { app: "x" }, state: new Uint8Array([9]) });
   assert.throws(() => unwrapBackup(new TextEncoder().encode("local-first-backup/1\n{broken")), /damaged/);
 });

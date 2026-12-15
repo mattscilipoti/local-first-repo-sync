@@ -283,7 +283,11 @@ export query → JSON → merging import).
   [Call Things What They Are](https://www.saturnci.com/call-things-what-they-are.html), discuss it, draw
   conclusions, then update the naming-convention suggestions here (repo and folder names, and names in the
   package such as `RepoSync`, `own-file-unreadable`, "recovery record") and decide whether a skill is
-  warranted. Not started; the article has not been read yet.
+  warranted. — _Answered 2026-12-15. The article's rule, "call things what they are", sharpened by debating
+  `seen-counters` against `highest-counters` into four tests: name what a thing holds or guarantees, not how it was
+  obtained; rule out the plausible misreading; be true in every case; keep the spec's wording in comments when it
+  pulls another way. The rule is in this repository's AGENTS.md; no skill is needed. The package's public names
+  were reviewed against it and renamed before the first publish (see the commit "Rename the public names")._
 - Should the skill keep live pairing, or document it as an appendix only? — _Appendix doc only._
 - How is the shared code distributed: copied by the skill into each project, or an installable package? —
   _A public npm package, so Dependabot keeps every consumer current and security fixes ship once._

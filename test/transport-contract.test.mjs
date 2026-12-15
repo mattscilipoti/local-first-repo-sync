@@ -115,8 +115,8 @@ test("transport: a RepoSync can be given another transport", async () => {
     Y,
     doc: new Y.Doc(),
     storage: { map: new Map(), getItem(k) { return this.map.get(k) ?? null; }, setItem(k, v) { this.map.set(k, String(v)); }, removeItem(k) { this.map.delete(k); } },
-    autoSchedule: false,
-    transport: (options) => {
+    backgroundSync: false,
+    createTransport: (options) => {
       made.push(options.repo);
       return new GitHubTransport({ ...options, fetch: github.fetch });
     },

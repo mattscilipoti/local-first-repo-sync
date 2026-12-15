@@ -22,7 +22,7 @@ export function memoryStorage() {
 
 /** A device: a Yjs doc whose data is the map "items", synced by RepoSync through the fake. */
 export function device(github, { storage = memoryStorage(), appId = APP, project, doc = new Y.Doc() } = {}) {
-  const sync = new RepoSync({ appId, project, Y, doc, storage, fetch: github.fetch, autoSchedule: false });
+  const sync = new RepoSync({ appId, project, Y, doc, storage, fetch: github.fetch, backgroundSync: false });
   const items = doc.getMap("items");
   return {
     doc,
@@ -40,8 +40,8 @@ export const linkFor = (secret, { repo = REPO, project = APP } = {}) =>
 
 /** guest opens host's link, then enters a token. */
 export async function join(host, guest, token = TOKEN) {
-  const link = host.sync.link("https://example.org/");
-  assert.equal(guest.sync.joinFromHash(link.slice(link.indexOf("#"))), true);
+  const link = host.sync.syncLink("https://example.org/");
+  assert.equal(guest.sync.joinFromLink(link.slice(link.indexOf("#"))), true);
   await guest.sync.connect({ repo: REPO, token });
 }
 

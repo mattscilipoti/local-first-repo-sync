@@ -58,7 +58,7 @@ export class GitHubTransport {
   /** SPEC.md §6, Errors: 401 token rejected, 403 rate limit or missing permission, 404 missing or no access. */
   errorFor(response, action) {
     const status = response.status;
-    let code = "http";
+    let code = "host-error";
     if (status === 401) code = "token-rejected";
     else if (status === 403) code = response.headers.get("X-RateLimit-Remaining") === "0" ? "rate-limited" : "forbidden";
     else if (status === 404) code = "not-found";
