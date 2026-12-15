@@ -1,0 +1,44 @@
+{
+  "name": "local-first-repo-sync",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "."
+  },
+  "initializeCommand": "bash .devcontainer/create-host-claude-folders.sh",
+  "mounts": [
+    "source=${localEnv:HOME}/.claude-devcontainers/local-first-repo-sync,target=/home/vscode/.claude,type=bind",
+    "source=${localEnv:HOME}/.ai-shared,target=/home/vscode/.ai-shared,type=bind,readonly"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "username": "vscode",
+      "uid": "1000",
+      "gid": "1000"
+    },
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "26"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "remoteUser": "vscode",
+  "forwardPorts": [
+    8000
+  ],
+  "postCreateCommand": {
+    "link shared ai config": "bash .devcontainer/link-shared-ai-config.sh",
+    "check dependencies": "bash .devcontainer/check-dependencies.sh",
+    "npm": "if [ -f package-lock.json ]; then npm ci; elif [ -f package.json ]; then npm install; fi"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "esbenp.prettier-vscode",
+        "dbaeumer.vscode-eslint",
+        "Anthropic.claude-code"
+      ]
+    }
+  }
+}

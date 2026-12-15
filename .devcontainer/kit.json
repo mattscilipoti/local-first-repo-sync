@@ -1,0 +1,12 @@
+{
+  "name": "local-first-repo-sync",
+  "stacks": [
+    "web"
+  ],
+  "node": "lts",
+  "database": "sqlite",
+  "browser_tests": false,
+  "lighthouse": false,
+  "docker_in_docker": false,
+  "github_cli": "yes"
+}

@@ -1,0 +1,86 @@
+# Weekly, with no AI usage: are the pinned language versions behind, and do the
+# devcontainer's base images or config have known vulnerabilities? Dependabot
+# (.github/dependabot.yml) separately opens PRs for Features, gems, npm, Go
+# modules, and Actions. Results show up as an issue and in the Security tab.
+name: Scheduled checks
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  security-events: write
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      # Full commit SHAs keep action code immutable; Dependabot updates the pins.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Compare pinned versions with the newest supported
+        id: check
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          bash .devcontainer/check-versions.sh | tee report.txt
+      - name: Open or update an issue when behind
+        if: steps.check.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          existing="$(gh issue list --label devcontainer-versions --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file report.txt
+          else
+            gh label create devcontainer-versions --color BFD4F2 2>/dev/null || true
+            gh issue create --label devcontainer-versions \
+              --title "Devcontainer language versions are behind" --body-file report.txt
+          fi
+
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Scan devcontainer config and repository files
+        id: scan_fs
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-fs.sarif
+      - name: Scan the base image
+        run: |
+          # The image is the "image" line of devcontainer.json (JSONC, so no jq); a Dockerfile FROM line is the fallback.
+          base="$(sed -n 's/^[[:space:]]*"image":[[:space:]]*"\([^"]*\)".*/\1/p' .devcontainer/devcontainer.json | head -n1)"
+          if [ -z "$base" ]; then
+            base="$(grep -m1 '^FROM ' .devcontainer/Dockerfile 2>/dev/null | cut -d' ' -f2 || true)"
+          fi
+          [ -n "$base" ] || { echo "no base image found in devcontainer.json or a Dockerfile" >&2; exit 1; }
+          echo "Scanning $base"
+          echo "BASE_IMAGE=$base" >> "$GITHUB_ENV"
+      - id: scan_image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.BASE_IMAGE }}
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-image.sarif
+      - name: Upload repository scan
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
+        if: always() && steps.scan_fs.outcome == 'success'
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+      - name: Upload base image scan
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
+        if: always() && steps.scan_image.outcome == 'success'
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
