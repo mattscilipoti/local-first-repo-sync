@@ -81,6 +81,18 @@ test("devices that are never open together converge through the repository (§9.
   assert.deepEqual(a.keys(), ["memo", "reading", "writing"]);
 });
 
+test("the first device publishes into a repository with no commits, and a second joins", async () => {
+  const github = new FakeGitHub({ noCommits: true });
+  const a = device(github);
+  const b = device(github);
+  a.set("first");
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  assert.equal(a.sync.status().state, "ok", a.sync.status().message);
+  assert.equal(github.files.size, 1, "the first write made the repository's first commit");
+  await join(a, b);
+  assert.deepEqual(b.keys(), ["first"]);
+});
+
 test("edits made on two devices at once are merged (§9.2)", async () => {
   const github = new FakeGitHub();
   const a = device(github);

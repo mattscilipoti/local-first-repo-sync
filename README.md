@@ -88,7 +88,8 @@ npm test                 # node --test, then the vectors checked independently i
 npm run vectors          # regenerate test-vectors/; must change nothing unless the format changed
 npm run lint:workflows   # actionlint on .github/workflows (installed by the devcontainer)
 npm run test:github      # against real GitHub: needs REPO_SYNC_TEST_REPO and REPO_SYNC_TEST_TOKEN for a
-                         # private repository kept for testing (see test/real-github.test.mjs)
+                         # private repository kept for testing; REPO_SYNC_TEST_EMPTY_REPO, optional, adds a
+                         # one-time check of a repository with no commits (see test/real-github.test.mjs)
 ```
 
 The devcontainer has everything installed. CI runs the tests on Node 22, 24 and 26 and the Python check.

@@ -1,12 +1,22 @@
 // The same code against the real GitHub API, not the fake. The fake encodes what we believe GitHub does;
-// this file checks that belief: status codes for conflicts, ETags, raw downloads, a 404 for a missing
-// folder, history by date, two devices syncing through a real repository, and a state above 1 MB (one of
-// the behaviours SPEC.md §6 lists as unverified).
+// this file checks that belief: status codes for conflicts, ETags, downloads by blob sha, a 404 for a
+// missing folder, history by date, two devices syncing through a real repository, a state above 1 MB, and
+// optionally a repository with no commits.
 //
 // Opt-in only. It runs when both of these are set, and is skipped otherwise (as in CI):
 //
 //   REPO_SYNC_TEST_REPO   owner/name of a PRIVATE repository kept for this test, never one with real data
 //   REPO_SYNC_TEST_TOKEN  a fine-grained token for that repository only, "Contents: Read and write"
+//
+// Optional, for the first-device case: a repository with no commits at all, as GitHub makes one when
+// "Add a README" is left unticked. GitHub answers such a repository differently (409 from the commits API).
+//
+//   REPO_SYNC_TEST_EMPTY_REPO  owner/name of a second PRIVATE repository, just created with no commits;
+//                              the token must cover it too
+//
+// That check can run only once per repository: its first write makes the first commit, and deleting the
+// files afterwards does not undo that. To run it again, delete the repository and create it again empty.
+// If the repository already has commits, the check fails before writing anything and says so.
 //
 // Run it with `npm run test:github`. It deliberately does not read GITHUB_TOKEN: the devices CLI uses that
 // one, and a token set for real work must not quietly point this test at a real repository.
@@ -26,6 +36,7 @@ import { memoryStorage } from "./helpers.js";
 
 const repo = process.env.REPO_SYNC_TEST_REPO;
 const token = process.env.REPO_SYNC_TEST_TOKEN;
+const emptyRepo = process.env.REPO_SYNC_TEST_EMPTY_REPO;
 const skip = repo && token ? false : "set REPO_SYNC_TEST_REPO and REPO_SYNC_TEST_TOKEN to run against real GitHub";
 // In a plain `node --test` a skip is right. Under `npm run test:github` it would look like a pass while
 // checking nothing, so there a missing variable is an error.
@@ -173,10 +184,9 @@ describe("real GitHub", { skip }, () => {
     for (const d of [a, b, c]) d.sync.stop();
   });
 
-  test("RepoSync: a state above 1 MB writes and reads through GitHub (unverified in SPEC.md §6)", async () => {
-    // Random text, so the file really is this size (about 1.5 MB, sent as about 2 MB of base64). GitHub's
-    // contents API puts file content in its JSON only up to 1 MB; above that a download must ask for the
-    // raw media type, as read() does. This checks that, and that the PUT of a body that size is accepted.
+  test("RepoSync: a state above 1 MB writes and reads through GitHub", async () => {
+    // Random text, so the file really is this size (about 1.5 MB, sent as about 2 MB of base64). This checks
+    // that the PUT of a body that size is accepted and that the blobs API serves it back whole.
     const big = randomBytes(1_150_000).toString("base64");
     const secret = randomSecret();
     const a = device(largeProject);
@@ -188,6 +198,59 @@ describe("real GitHub", { skip }, () => {
     assert.equal(a.sync.status().state, "ok", a.sync.status().message);
     await b.sync.sync();
     assert.ok(b.keys().includes(`big:${big}`), "b received the whole state");
+    for (const d of [a, b]) d.sync.stop();
+  });
+});
+
+describe("real GitHub, a repository with no commits", {
+  skip: skip || (emptyRepo ? false : "set REPO_SYNC_TEST_EMPTY_REPO to check a repository with no commits"),
+}, () => {
+  const emptyProject = `${project}-first`;
+  const emptyDir = devicesDir(emptyProject);
+  let transport;
+
+  before(async () => {
+    transport = new GitHubTransport({ repo: emptyRepo, token });
+    const { private: isPrivate } = await transport.verify();
+    assert.equal(isPrivate, true, `${emptyRepo} is public; this test only writes to a private repository`);
+    // This is both the guard and the first check: GitHub answers 409 for the commits of a repository with
+    // none, which is what GitHubTransport.commitAt relies on (and the fake models).
+    const commits = await transport.request("GET", `/repos/${emptyRepo}/commits?per_page=1`);
+    assert.equal(
+      commits.status,
+      409,
+      `${emptyRepo} already has commits (status ${commits.status}). This check runs once per repository: ` +
+        "delete it, create it again without a README, then rerun.",
+    );
+  });
+
+  after(async () => {
+    if (!transport) return;
+    const { files = [] } = await transport.list(emptyDir);
+    for (const file of files) await transport.remove(emptyDir, file.name, { sha: file.sha, message: "integration test: clean up" });
+  });
+
+  test("before any write: nothing is listed, and history has no commit and no dates", async () => {
+    assert.deepEqual(await transport.list(emptyDir), { files: [], etag: null });
+    assert.equal(await transport.commitAt(new Date()), null);
+    assert.equal(await transport.lastChanged(emptyDir, "0123456789abcdef.bin"), null);
+  });
+
+  test("RepoSync: the first device makes the first commit, and a second device joins", async () => {
+    const secret = randomSecret();
+    const a = device(emptyProject);
+    const b = device(emptyProject);
+    a.set("first");
+    assert.equal(a.sync.joinFromLink(`#${new URLSearchParams({ repo: emptyRepo, project: emptyProject, secret })}`), true);
+    await a.sync.connect({ repo: emptyRepo, token });
+    assert.equal(a.sync.status().state, "ok", a.sync.status().message);
+    assert.equal(snapshotsOf((await transport.list(emptyDir)).files).length, 1, "a's file is in the repository");
+    assert.ok(await transport.commitAt(new Date()), "the repository now has a commit");
+
+    const link = a.sync.syncLink("https://example.org/");
+    assert.equal(b.sync.joinFromLink(link.slice(link.indexOf("#"))), true);
+    await b.sync.connect({ repo: emptyRepo, token });
+    assert.deepEqual(b.keys(), ["first"]);
     for (const d of [a, b]) d.sync.stop();
   });
 });

@@ -34,8 +34,14 @@ function wrap60(bytes) {
 }
 
 export class FakeGitHub {
-  constructor({ repo = REPO, isPrivate = true, push = true, project = "test-app" } = {}) {
-    Object.assign(this, { repo, isPrivate, push, version: 0, shas: 0 });
+  /**
+   * noCommits: the repository starts with no commits at all, as one just created on GitHub without a
+   * README. GitHub calls that "empty"; the name here is precise because a repository whose files were all
+   * deleted has no files but still has commits, and answers differently. Until the first write, the
+   * fake answers as GitHub does for such a repository (checked by test/real-github.test.mjs).
+   */
+  constructor({ repo = REPO, isPrivate = true, push = true, project = "test-app", noCommits = false } = {}) {
+    Object.assign(this, { repo, isPrivate, push, noCommits, version: 0, shas: 0 });
     this.dirs = new Map(); // devices directory -> Map(file name -> { sha, bytes, date })
     this.dir = project ? `${project}/devices` : "devices";
     this.token = TOKEN;
@@ -51,6 +57,11 @@ export class FakeGitHub {
   folder(dir) {
     if (!this.dirs.has(dir)) this.dirs.set(dir, new Map());
     return this.dirs.get(dir);
+  }
+
+  /** No commit has been made yet in a repository created with noCommits. */
+  get hasNoCommits() {
+    return this.noCommits && this.history.length === 0;
   }
 
   get files() {
@@ -72,6 +83,11 @@ export class FakeGitHub {
     if (headers.Authorization !== `Bearer ${this.token}`) return this.json(401, {});
     if (this.rateLimited) return this.json(403, {}, { "X-RateLimit-Remaining": "0" });
     if (path === `/repos/${this.repo}`) return this.json(200, { private: this.isPrivate, permissions: { push: this.push } });
+    // A repository with no commits: the commits and git data APIs answer 409, the contents API 404.
+    if (this.hasNoCommits && (path === `/repos/${this.repo}/commits` || path.startsWith(`/repos/${this.repo}/git/`)))
+      return this.json(409, { message: "Git Repository is empty." });
+    if (this.hasNoCommits && path.startsWith(`/repos/${this.repo}/contents/`) && method === "GET")
+      return this.json(404, { message: "This repository is empty." });
     if (path === `/repos/${this.repo}/commits` && parsed.searchParams.has("until")) {
       const until = new Date(parsed.searchParams.get("until"));
       const commit = [...this.history].reverse().find((c) => new Date(c.date) <= until);

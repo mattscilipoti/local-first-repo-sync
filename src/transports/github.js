@@ -105,6 +105,8 @@ export class GitHubTransport {
   async list(dir, { etag, ref } = {}) {
     const response = await this.request("GET", this.contents(dir, ref), { etag: ref ? undefined : etag });
     if (response.status === 304) return { unchanged: true };
+    // 404 is also GitHub's answer for a repository with no commits ("This repository is empty"): nothing
+    // published yet, the same as a missing folder. The first write creates the first commit.
     if (response.status === 404) return { files: [], etag: null };
     if (!response.ok) throw this.errorFor(response, "list the synced files");
     const files = (await response.json())
@@ -164,11 +166,17 @@ export class GitHubTransport {
       "GET",
       `/repos/${this.repo}/commits?until=${encodeURIComponent(date.toISOString())}&per_page=1`,
     );
+    // A repository with no commits yet answers 409 ("Git Repository is empty"), not an empty list. That is
+    // the plain answer "no commit at or before that date", not an error.
+    if (response.status === 409) return null;
     if (!response.ok) throw this.errorFor(response, "look up that date");
     return (await response.json())[0]?.sha ?? null;
   }
 
-  /** When a file last changed (ISO 8601), or null if that cannot be found. Only informational. */
+  /**
+   * When a file last changed (ISO 8601), or null if that cannot be found. Only informational, so any
+   * refusal, including 409 from a repository with no commits, is null.
+   */
   async lastChanged(dir, name) {
     const response = await this.request(
       "GET",

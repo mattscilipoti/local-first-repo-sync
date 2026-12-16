@@ -118,6 +118,19 @@ test("transport history: a date finds its commit, and list and read work as of i
   assert.equal(await transport.lastChanged(DIR, A), "2026-11-21T10:00:00.000Z");
 });
 
+test("transport: a repository with no commits reads as nothing published, and the first write works", async () => {
+  // A new user's first device writes into a repository just created, often with no commits at all.
+  // GitHub answers such a repository differently (409 from the commits API); this is what that means here.
+  const { transport } = setup({ noCommits: true });
+  assert.deepEqual(await transport.verify(), { private: true });
+  assert.deepEqual(await transport.list(DIR), { files: [], etag: null });
+  assert.equal(await transport.commitAt(new Date()), null, "no commit at or before any date");
+  assert.equal(await transport.lastChanged(DIR, A), null);
+  await transport.write(DIR, A, bytes(1, 2, 3), { message: "first commit" });
+  assert.deepEqual(await readFile(transport, DIR, A), bytes(1, 2, 3));
+  assert.ok(await transport.commitAt(new Date()), "the first write made a commit");
+});
+
 test("transport: host errors come back as stable codes", async () => {
   const offline = setup();
   offline.github.offline = true;

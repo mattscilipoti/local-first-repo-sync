@@ -212,9 +212,13 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
   permission; `404` repository missing or no access; a network failure is "offline", not an error to alarm on.
 
 Other git hosts are assumed to be similar and are out of scope until each is checked.
+A repository with no commits at all (created without a README) is common for a first device. There the contents
+API answers `404` ("This repository is empty"), which means nothing is published yet, and the commits API answers
+`409`, which means no commit at or before any date. The first write makes the first commit.
+
 `test/real-github.test.mjs` checked the calls above against GitHub on 2026-12-15, including a state of about
-1.5 MB. Behaviour on a completely empty repository, with states much above that, under sustained rate limiting
-and with expiring tokens is **unverified**.
+1.5 MB, and a repository with no commits on 2026-12-16. Behaviour with states much above 1.5 MB, under sustained
+rate limiting and with expiring tokens is **unverified**.
 
 ## 7. Link
 
