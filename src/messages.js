@@ -55,6 +55,8 @@ export const DEFAULT_MESSAGES = {
   "newer-file": "Another device saved data with a newer version of the app. Update the app (reload the page) to read it.",
   "other-device-key": ({ names }) =>
     `Another device's data could not be read (${list(names)}): it was saved under a different key than this device's. On that device, open the sync link from this device. Only if that device is gone for good, delete its file in the repository.`,
+  "keys-differ": ({ names }) =>
+    `Another device's data could not be read (${list(names)}): this device and that one use different keys, and one of them has the wrong one. If you just opened a sync link on this device, check that link. Otherwise, on the other device, open the sync link from a device that already syncs. Only if that device is gone for good, delete its file in the repository.`,
   "this-device-key": ({ names }) =>
     `Data from another device could not be decrypted (${list(names)}): this device's key probably differs. Open the sync link from a device that already syncs, or restore from a recovery record. Only if that device is gone for good, delete its file in the repository.`,
   "damaged-file": ({ names }) =>

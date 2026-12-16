@@ -8,7 +8,7 @@ import { RepoSync } from "../src/repo-sync.js";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
 import { buildRecoveryRecord, parseRecoveryRecord, recoveryRecordToJSON, recoveryRecordToText, wrapBackup, unwrapBackup } from "../src/recovery.js";
 import * as format from "../src/format.js";
-import { APP, SECRET_X, SECRET_Y, SECRET_Z, device, join, linkFor, memoryStorage } from "./helpers.js";
+import { APP, SECRET_X, SECRET_Y, SECRET_Z, device, join, linkFor, memoryStorage, seedOwnFile } from "./helpers.js";
 
 /** The counter inside a device's file in the fake repository, opened with that device's key. */
 async function counterIn(github, d, name) {
@@ -228,7 +228,8 @@ test("a device that set up with the wrong key recovers by joining with the right
   a.set("from A");
   b.set("from B");
   await a.sync.connect({ repo: REPO, token: TOKEN });
-  b.sync.joinFromLink(linkFor(SECRET_Y)); // B went its own way
+  await seedOwnFile(github, b, SECRET_Y); // B went its own way earlier
+  b.sync.joinFromLink(linkFor(SECRET_Y));
   await b.sync.connect({ repo: REPO, token: TOKEN });
   await a.sync.sync();
   assert.equal(a.sync.status().state, "error");
@@ -423,8 +424,9 @@ test("the own-file message says whether this device's key or the file is at faul
   const a = device(github);
   b.sync.joinFromLink(linkFor(SECRET_X));
   await b.sync.connect({ repo: REPO, token: TOKEN }); // B's file under X
+  await seedOwnFile(github, a, SECRET_Z); // A's file under Z (written before R13 would have held it)
   a.sync.joinFromLink(linkFor(SECRET_Z));
-  await a.sync.connect({ repo: REPO, token: TOKEN }); // A's file under Z
+  await a.sync.connect({ repo: REPO, token: TOKEN });
 
   // B moves to a third key: it can read nothing, its own file included.
   b.sync.joinFromLink(linkFor(SECRET_Y));
@@ -441,7 +443,13 @@ test("the own-file message says whether this device's key or the file is at faul
   assert.equal(status.canReplace, true);
   assert.equal(status.code, "own-file-old-key");
 
-  // A, meanwhile, can read itself but not B's file: it blames the other device.
+  // A, meanwhile, can read itself but not B's file. With only its own file to go by, it cannot tell which
+  // key is wrong, and says so.
+  await a.sync.sync();
+  assert.equal(a.sync.status().code, "keys-differ");
+  // Once a third device shares A's key, A's key agrees with someone: it blames B's file.
+  const c = device(github);
+  await join(a, c);
   await a.sync.sync();
   assert.equal(a.sync.status().code, "other-device-key");
 });
@@ -495,6 +503,7 @@ test("a failed confirmed replace does not leave the replace permission behind", 
   const b = device(github);
   b.set("mine");
   await a.sync.connect({ repo: REPO, token: TOKEN });
+  await seedOwnFile(github, b, SECRET_Y);
   b.sync.joinFromLink(linkFor(SECRET_Y));
   await b.sync.connect({ repo: REPO, token: TOKEN });
   b.sync.disconnect();
@@ -642,6 +651,7 @@ test("wrong key, tampered and swapped files are told apart and none is overwritt
 
   // A file under another key fails the key check: wrong-key.
   const other = device(github);
+  await seedOwnFile(github, other, SECRET_X);
   other.sync.joinFromLink(linkFor(SECRET_X));
   await other.sync.connect({ repo: REPO, token: TOKEN });
   // A's file copied under a third device's name: the key check matches, the AAD does not.
@@ -841,6 +851,37 @@ test("rollback counters survive moving to another project and back, and the olde
   assert.equal(c.sync.status().code, "rollback", "the older entry's counter for A was used");
 });
 
+test("a device that joined with a mistyped secret writes nothing, and writes once the link is right (§9.12, R13)", async () => {
+  // Found by the Squirrel Tracks swap (2026-12-16): such a device published at once, leaving a file no
+  // other device could read, which stayed until deleted by hand.
+  const github = new FakeGitHub();
+  const a = device(github);
+  const b = device(github);
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  await join(a, b);
+  const goodLink = a.sync.syncLink("https://example.org/");
+  const secret = a.sync.settings.secret;
+  const mistyped = goodLink.replace(`secret=${secret}`, `secret=${secret[0] === "A" ? "B" : "A"}${secret.slice(1)}`);
+
+  const c = device(github);
+  c.set("typed on c");
+  assert.equal(c.sync.joinFromLink(mistyped), true);
+  await c.sync.connect({ repo: REPO, token: TOKEN });
+  assert.equal(github.files.size, 2, "c wrote no file under its doubtful key");
+  assert.equal(c.sync.status().code, "this-device-key");
+  await c.sync.sync();
+  assert.equal(github.files.size, 2, "nor on a later round");
+
+  // With the right link, its key reads the others' files, and it publishes on that round.
+  assert.equal(c.sync.joinFromLink(goodLink), true);
+  await c.sync.connect({ repo: REPO, token: TOKEN });
+  assert.equal(github.files.size, 3);
+  assert.equal(c.sync.status().state, "ok");
+  await a.sync.sync();
+  assert.ok(a.keys().includes("typed on c"), "nothing typed before the fix was lost");
+  assert.equal(a.sync.status().state, "ok");
+});
+
 test("the browser hooks are injected: start() never touches window or document", async () => {
   const github = new FakeGitHub();
   let wakeCallback = null;
@@ -927,6 +968,7 @@ test("across a busy history a device writes only its own file and never deletes 
   a.set("one");
   await a.sync.connect({ repo: REPO, token: TOKEN });
   await join(a, b);
+  await seedOwnFile(github, stranger, SECRET_X);
   stranger.sync.joinFromLink(linkFor(SECRET_X));
   await stranger.sync.connect({ repo: REPO, token: TOKEN }); // a file under another key
   await tab.sync.start();

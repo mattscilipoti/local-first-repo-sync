@@ -8,7 +8,7 @@ import { join as joinPath } from "node:path";
 import { run, parseArgs, parseLink } from "../src/cli/devices.js";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
 import { buildRecoveryRecord, recoveryRecordToJSON, unwrapBackup } from "../src/recovery.js";
-import { APP, SECRET_Z, device, keysOfState, linkFor } from "./helpers.js";
+import { APP, SECRET_Z, device, keysOfState, linkFor, seedOwnFile } from "./helpers.js";
 
 /** A real app device syncing into the fake repository. */
 async function appDevice(github, { secret } = {}) {
@@ -29,6 +29,7 @@ async function scenario() {
   await b.sync.connect({ repo: REPO, token: TOKEN });
   // The stray device has a different key: it joins by its own link first, so connect() keeps that key.
   const stray = device(github);
+  await seedOwnFile(github, stray, SECRET_Z); // since R13 a device with a doubtful key writes no first file
   stray.sync.joinFromLink(linkFor(SECRET_Z));
   await stray.sync.connect({ repo: REPO, token: TOKEN }); // same repository and project, so R5 does not apply
   return { github, link, names: [...github.files.keys()] };

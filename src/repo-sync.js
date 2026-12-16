@@ -471,6 +471,21 @@ export class RepoSync {
     return changed;
   }
 
+  /**
+   * R13: this device has no file of its own yet, has read no other device's file, and another file failed
+   * the key check. Its key is probably wrong (a mistyped link): writing would leave a file no other device
+   * can read, which stays until deleted by hand. Found by the Squirrel Tracks swap, 2026-12-16. status()
+   * already reports this-device-key in this state, because this device has no readable file of its own.
+   */
+  #keyInDoubt() {
+    // A device that created its secret is R7's case: its first write re-lists and reports repo-has-data.
+    if (this.#ownSha || this.settings.newSecretUnwritten) return false;
+    const ownName = `${this.settings.deviceId}.bin`;
+    const othersRead = [...this.#known.keys()].some((name) => name !== ownName);
+    const othersWrongKey = [...this.#unreadable].some(([name, outcome]) => name !== ownName && outcome === "wrong-key");
+    return othersWrongKey && !othersRead;
+  }
+
   /** Our own published file exists but cannot be used: { reason: outcome } or null. */
   ownFileProblem() {
     const name = `${this.settings?.deviceId}.bin`;
@@ -553,7 +568,7 @@ export class RepoSync {
     this.#notify();
     try {
       await this.#pull();
-      if (this.#dirty && !this.ownFileProblem()) await this.#push();
+      if (this.#dirty && !this.ownFileProblem() && !this.#keyInDoubt()) await this.#push();
       this.#error = null;
       this.lastSuccess = this.#now();
     } catch (error) {
@@ -666,10 +681,15 @@ export class RepoSync {
       const of = (outcome) => [...this.#unreadable].filter(([, o]) => o === outcome).map(([name]) => name);
       const wrongKey = of("wrong-key");
       if (wrongKey.length) {
-        // Our own file reads fine, so this device's key is the one that wrote it: the other device is
-        // the one with a different key.
+        const names = { names: wrongKey.slice(0, 3) };
+        // Without a readable file of its own, this device has nothing that agrees with its key.
         const ownReadable = Boolean(this.#ownSha) && !this.#unreadable.has(ownName);
-        return say("error", ownReadable ? "other-device-key" : "this-device-key", {}, { names: wrongKey.slice(0, 3) });
+        if (!ownReadable) return say("error", "this-device-key", {}, names);
+        // Our own file reads, so the keys differ, but that alone cannot say which device is wrong: with two
+        // devices, the right one and the wrong one see exactly this. Only when another device's file also
+        // reads does this key agree with someone, which makes the odd one out the likely culprit.
+        const othersRead = [...this.#known.keys()].some((name) => name !== ownName);
+        return say("error", othersRead ? "other-device-key" : "keys-differ", {}, names);
       }
       const damaged = of("damaged");
       if (damaged.length) return say("error", "damaged-file", {}, { names: damaged.slice(0, 3) });

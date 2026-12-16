@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import * as Y from "yjs";
 import { RepoSync } from "../src/repo-sync.js";
+import * as format from "../src/format.js";
 import { TOKEN, REPO } from "../src/testing/fake-github.js";
 
 export const APP = "test-app";
@@ -38,6 +39,31 @@ export function device(github, { storage = memoryStorage(), appId = APP, project
     keys: () => [...items.keys()].sort(),
     get: (key) => items.get(key),
   };
+}
+
+/**
+ * Put a file in d's own name, sealed under secret, as if d had published under that key earlier. Tests
+ * use it for "a device that went its own way": since R13 a device whose key is in doubt no longer writes
+ * its first file, so such a file can no longer be made by joining with the wrong secret.
+ */
+export async function seedOwnFile(github, d, secret, { appId = APP, project = APP } = {}) {
+  const key = `${appId}:device-id`;
+  if (!d.storage.getItem(key))
+    d.storage.setItem(key, Buffer.from(crypto.getRandomValues(new Uint8Array(8))).toString("hex"));
+  const deviceId = d.storage.getItem(key);
+  const bytes = await format.seal({
+    secret,
+    appId,
+    project,
+    deviceId,
+    counter: 1,
+    plaintext: Y.encodeStateAsUpdate(new Y.Doc()),
+    iv: crypto.getRandomValues(new Uint8Array(format.IV_BYTES)),
+  });
+  github.folder(project ? `${project}/devices` : "devices").set(`${deviceId}.bin`, { bytes, date: github.now().toISOString() });
+  github.version++;
+  github.commit();
+  return `${deviceId}.bin`;
 }
 
 /** The link fragment for a repository, project and secret, as another device would open it. */

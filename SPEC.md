@@ -201,6 +201,13 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
   sync"), never automatic (**R6**), and the device MUST list the directory again immediately before its first
   write and abort if a snapshot has appeared (**R7**). The re-list narrows the race between two fresh devices but
   cannot close it (the host does not make two creations conflict), so R6 is the real guard.
+- **Doubtful key**: a device that got its secret from a link or recovery record, has no file of its own yet, has
+  read no other device's file, and finds at least one other file `wrong-key` MUST NOT write its first file
+  (**R13**). (A device that created its secret is covered by R7.) Its key is probably wrong (a mistyped link),
+  and a file written under it could be read by no other device and would stay until deleted by hand. It reports
+  the doubt (this device's key probably differs) and writes once another device's file reads. A correct link
+  can meet this only while the device that shared it has not yet written, and that device writes on its first
+  round, so waiting is right.
 - **Round**: list, download new files and merge, then write only if local state changed since the last write or
   this device has no file yet. A device MUST NOT write on an idle poll (**R8**). Pull on start, on becoming visible and when the
   network returns; a poll of about a minute and a write delay of about ten seconds are what the first app uses.
@@ -282,6 +289,8 @@ Each item names the rules it tests.
 11. Every write carries a counter one higher than the last, including after local storage is cleared (R11). A file
     with a lower counter than one already seen is reported as a rollback and does not lower the remembered value;
     an equal counter is not a rollback (R12).
+12. A device that joined with a wrong secret, in a repository whose files all fail its key check, writes nothing
+    and reports that its key probably differs; with the right secret it writes on its first round (R13).
 
 ## 10. Threat model
 

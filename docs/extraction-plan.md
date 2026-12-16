@@ -107,6 +107,14 @@ a fallback until the owner deletes them.
     unless called with `{ replaceConnection: true }`, which the app passes after asking the user, for a device
     whose key is wrong (status `key-mismatch` or `this-device-key` advises restoring). Squirrel Tracks can drop
     its own guard for this and use the code.
+  - Fixed after the hand test of `6d0d4cc`: a device that joined with a mistyped secret published its first file
+    at once, under a key no other device has; the file stayed until deleted with the CLI. New rule R13 (SPEC.md §6,
+    acceptance item 12): a device that got its secret from a link or record, has no file of its own, has read no
+    other device's file and finds a `wrong-key` one does not write, and reports `this-device-key`.
+  - Fixed with it: `other-device-key` blamed the other device even when this device could only read its own
+    file, which is also what the device with the wrong key sees. That case is now `keys-differ`, with wording that
+    names no culprit; `other-device-key` remains for when another device's file also reads. Squirrel Tracks
+    handles the new code where it handles `other-device-key`.
   - Not planned (owner, 2026-12-16): a reader for format v1 files. Only the owner has v1 data, and the export
     and the old app version are its route. Revisit only if someone else turns out to have v1 data.
 - Nothing in the format is open any more (the counter and key check were added in step 1). Items left in SPEC §11
