@@ -33,6 +33,8 @@ export const DEFAULT_MESSAGES = {
   "record-unsupported": "That recovery record can't be used by this app version.",
   "record-wrong-app": "That recovery record belongs to a different app.",
   "record-invalid": "The recovery record is not valid.",
+  "record-replaces-connection":
+    "This device already syncs with a different repository or key. Restoring this record would replace that connection. Only do so if this device's key is wrong.",
 
   // Status
   "needs-token": "This device has your sync link but no access token, so it is not syncing yet. Enter a token to start.",

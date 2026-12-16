@@ -14,6 +14,9 @@
 // depends on the app id, which a link does not carry (SPEC.md §7), so readability checks need --app or
 // a recovery record (which names its app). A file from a newer format version is no longer treated as
 // unreadable: deleting it would destroy data this tool cannot see, so it needs --force like any other.
+// The same holds for a format v1 file (version byte 1, what Squirrel Tracks wrote before v2): SPEC.md §5
+// calls it malformed, because v2 code cannot read it, but it decrypts with the old app's key. It is
+// listed as "format v1" and, like a newer file, never deleted by --unreadable or without --force.
 
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -62,7 +65,16 @@ const OUTCOME_TEXT = {
   damaged: "UNREADABLE (damaged, or copied from another device)",
   malformed: "UNREADABLE (not a sync file)",
   newer: "newer app version (cannot check)",
+  v1: "format v1, from the old app (cannot check; may hold data)",
 };
+
+/**
+ * format.open's outcome, except that a format v1 file is "v1" rather than "malformed". Only this tool makes
+ * the distinction: it is the one that deletes files, and a v1 file may be the only copy of old data.
+ */
+function outcomeOf(result, bytes) {
+  return result.outcome === "malformed" && bytes[0] === 1 ? "v1" : result.outcome;
+}
 
 export function parseArgs(argv) {
   const parsed = { command: null, repo: null, names: [], flags: {} };
@@ -122,7 +134,10 @@ async function listDevices(transport, dir, read) {
     const device = { name: file.name, sha: file.sha, size: file.size, date: null, outcome: null };
     device.date = await transport.lastChanged(dir, file.name);
     // By the listing entry's sha, never by path (docs/design-notes.md §20), so the outcome is the file's own.
-    if (read) device.outcome = (await read(file.name, await transport.read(dir, file))).outcome;
+    if (read) {
+      const bytes = await transport.read(dir, file);
+      device.outcome = outcomeOf(await read(file.name, bytes), bytes);
+    }
     devices.push(device);
   }
   return devices;
@@ -180,7 +195,8 @@ async function recover({ transport, dir, read, args, appId, out }) {
     for (const file of files) {
       // file comes from the listing at ref, and its sha names those exact bytes, so read() needs no ref.
       // Never by path: the contents API serves some files converted to UTF-8 (docs/design-notes.md §20).
-      const result = await read(file.name, await transport.read(dir, file));
+      const bytes = await transport.read(dir, file);
+      const result = await read(file.name, bytes);
       if (result.outcome === "newer") {
         out(`  skipped ${file.name} (written by a newer app version; update this tool)`);
         skippedNewer++;
@@ -189,7 +205,8 @@ async function recover({ transport, dir, read, args, appId, out }) {
         merged++;
         out(`  merged ${file.name}`);
       } else {
-        out(`  skipped ${file.name} (${OUTCOME_TEXT[result.outcome].replace("UNREADABLE ", "unreadable: ")})`);
+        const outcome = outcomeOf(result, bytes);
+        out(`  skipped ${file.name} (${OUTCOME_TEXT[outcome].replace("UNREADABLE ", "unreadable: ")})`);
       }
     }
     if (!merged) {

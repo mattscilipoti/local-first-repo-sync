@@ -284,8 +284,15 @@ export class RepoSync {
    * Restore the key and repository from a recovery record (src/recovery.js), with no link. A record
    * carries the key, so the "repository already holds data" refusal does not apply. Keeps an existing
    * token for the same repository; otherwise a new token is asked for.
+   *
+   * Refuses (code "record-replaces-connection") when this device is already set up with a different
+   * repository, project or key, unless replaceConnection is true. A record is for a device that has lost
+   * its connection; on one that is syncing, restoring is usually a mistake (an old record, the wrong
+   * button) and would switch it to another key at once. The deliberate case is a device whose key is
+   * wrong (status key-mismatch or this-device-key advises restoring): the app asks the user, then passes
+   * replaceConnection. Found by the Squirrel Tracks swap, 2026-12-16.
    */
-  joinFromRecord(record) {
+  joinFromRecord(record, { replaceConnection = false } = {}) {
     let parsed;
     try {
       parsed = parseRecoveryRecord(record); // R9, R10: unknown or contradictory records are never used
@@ -294,6 +301,10 @@ export class RepoSync {
     }
     // The appId is part of the key, so another app's record could never read this app's files.
     if (parsed.app !== this.appId) throw this.#fail("record-wrong-app", { kind: "input" });
+    const existing = this.settings;
+    const sameConnection =
+      existing?.repo === parsed.repo && existing.project === parsed.project && existing.secret === parsed.secret;
+    if (existing && !sameConnection && !replaceConnection) throw this.#fail("record-replaces-connection", { kind: "input" });
     const params = { repo: parsed.repo, project: parsed.project, secret: parsed.secret };
     if (!this.joinFromLink(`#${new URLSearchParams(params)}`)) throw this.#fail("record-invalid", { kind: "input" });
     // joinFromLink stops sync when the key changes; resume if we still have a token.
@@ -357,32 +368,45 @@ export class RepoSync {
 
   // ── Counters (SPEC.md §5, R11-R12) ───────────────────────────────────────
   // R12: a reader "remembers the highest counter it has seen for each deviceId", including this device's own
-  // writes. Kept per (repository, project): a counter from another dataset means nothing here. Best effort, as
-  // the spec says: clearing storage forgets it, which can miss a rollback but never invents one.
+  // writes. Kept per (repository, project), for every one this device has used: a counter from another
+  // dataset means nothing here, and moving to another repository and back must not forget the first one's
+  // counters (which would miss a rollback there). Best effort, as the spec says: clearing storage forgets
+  // them, which can miss a rollback but never invents one.
+  //
+  // Stored as { datasets: [{ repo, project, highest: { <deviceId>: counter } }] }. Before 2026-12-16 it held
+  // one dataset, { dataset: "[repo,project]", highest }; that is still read, so an app that used it keeps
+  // its counters.
 
-  #datasetKey() {
-    const { repo, project } = this.settings;
-    return JSON.stringify([repo, project]);
-  }
-
-  #highestCounters() {
+  #counterStore() {
     try {
       const saved = JSON.parse(this.#storage.getItem(this.#keys.highestCounters));
-      if (saved?.dataset === this.#datasetKey() && saved.highest && typeof saved.highest === "object") return saved.highest;
+      if (Array.isArray(saved?.datasets)) return saved.datasets.filter((d) => d && typeof d.highest === "object" && d.highest);
+      if (typeof saved?.dataset === "string" && saved.highest && typeof saved.highest === "object") {
+        const [repo, project] = JSON.parse(saved.dataset);
+        return [{ repo, project, highest: saved.highest }];
+      }
     } catch {
       // unreadable: start again, which can only miss a rollback, never cause a false one
     }
-    return {};
+    return [];
+  }
+
+  #highestCounters() {
+    const { repo, project } = this.settings;
+    return this.#counterStore().find((d) => d.repo === repo && d.project === project)?.highest ?? {};
   }
 
   /** Record a counter read or written for a device. { rollback: true } when it is below the highest one. */
   #recordCounter(deviceId, counter) {
-    const highest = this.#highestCounters();
-    const before = Number.isSafeInteger(highest[deviceId]) ? highest[deviceId] : 0;
+    const { repo, project } = this.settings;
+    const datasets = this.#counterStore();
+    let entry = datasets.find((d) => d.repo === repo && d.project === project);
+    const before = Number.isSafeInteger(entry?.highest[deviceId]) ? entry.highest[deviceId] : 0;
     if (counter < before) return { rollback: true }; // R12: report it, and never lower the remembered value
     if (counter > before) {
-      highest[deviceId] = counter;
-      this.#storage.setItem(this.#keys.highestCounters, JSON.stringify({ dataset: this.#datasetKey(), highest }));
+      if (!entry) datasets.push((entry = { repo, project, highest: {} }));
+      entry.highest[deviceId] = counter;
+      this.#storage.setItem(this.#keys.highestCounters, JSON.stringify({ datasets }));
     }
     return { rollback: false }; // an equal counter is not a rollback: two tabs can write the same value
   }

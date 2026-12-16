@@ -71,8 +71,8 @@ a fallback until the owner deletes them.
    right for a fresh v2 sync: the old `ettGithubSync` settings are left alone. The CLI is `local-first-repo-sync`
    with `--app squirrel-tracks` and `REPO_SYNC_LINK`. Downloads go by blob sha (design notes §20), which fixes
    Squirrel Tracks' download bug as part of the swap. Before switching, the owner runs `npm run test:github` here
-   and a real two-device sync of Squirrel Tracks on a throwaway repository: the fake cannot show empty-repository
-   or rate-limit behaviour.
+   and a real two-device sync of Squirrel Tracks on a throwaway repository: the fake cannot show rate-limit
+   behaviour, or how the app itself behaves against GitHub.
 
 ## Still open
 
@@ -93,8 +93,21 @@ a fallback until the owner deletes them.
   `test/real-github.test.mjs` runs the transport checks, history by date, a two-device sync, a third device under
   another key, and a state above 1 MB against a private repository kept for testing (`npm run test:github`, with
   `REPO_SYNC_TEST_REPO` and `REPO_SYNC_TEST_TOKEN`; skipped in `node --test` and CI). The fake now converts
-  contents-API downloads the way GitHub does, so the ordinary tests catch a return to that API. Still
-  unverified: a completely empty repository (the test cannot create one), sustained rate limiting and expiring
-  tokens.
+  contents-API downloads the way GitHub does, so the ordinary tests catch a return to that API. A repository with
+  no commits was checked on 2026-12-16 (`REPO_SYNC_TEST_EMPTY_REPO`, commit `2be797c`). Still unverified:
+  sustained rate limiting and expiring tokens.
+- **Found by the Squirrel Tracks swap (2026-12-16).**
+  - Fixed: the CLI's `delete --unreadable` deleted format v1 files as malformed, though they decrypt with the
+    old app's key. It now lists them as "format v1" and deletes one only when it is named and `--force` is given.
+  - Fixed: rollback counters were kept for one (repository, project) only, so moving to another and back forgot
+    the first one's counters and could miss a rollback there. They are now kept for each one; the older
+    one-dataset entry is still read.
+  - Fixed (owner chose refusing over staging): `joinFromRecord` on a device already set up with a different
+    repository, project or key switched to the record's key at once. It now throws `record-replaces-connection`
+    unless called with `{ replaceConnection: true }`, which the app passes after asking the user, for a device
+    whose key is wrong (status `key-mismatch` or `this-device-key` advises restoring). Squirrel Tracks can drop
+    its own guard for this and use the code.
+  - Not planned (owner, 2026-12-16): a reader for format v1 files. Only the owner has v1 data, and the export
+    and the old app version are its route. Revisit only if someone else turns out to have v1 data.
 - Nothing in the format is open any more (the counter and key check were added in step 1). Items left in SPEC §11
   (history pruning, rotation, device registry, state size) do not change the file layout.

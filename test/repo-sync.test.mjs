@@ -18,8 +18,11 @@ async function counterIn(github, d, name) {
 }
 
 /** The highest counter reader has stored for writer's device (the <appId>:highest-counters entry). */
-const highestRemembered = (reader, writer) =>
-  JSON.parse(reader.storage.getItem(`${APP}:highest-counters`)).highest[writer.sync.settings.deviceId];
+const highestRemembered = (reader, writer) => {
+  const { repo, project } = reader.sync.settings;
+  const { datasets } = JSON.parse(reader.storage.getItem(`${APP}:highest-counters`));
+  return datasets.find((d) => d.repo === repo && d.project === project).highest[writer.sync.settings.deviceId];
+};
 
 test("connecting checks the repository and token and reports a public repo", async () => {
   const a = device(new FakeGitHub());
@@ -459,7 +462,7 @@ test("an app can replace the text of any message, keyed by its code", async () =
   assert.deepEqual(sync.status(), { state: "ok", code: "ok", message: "Alles synchron" });
 });
 
-test("restoring from a recovery record resumes syncing when a token is already saved", async () => {
+test("a record does not replace a different connection unless asked; asked, it resumes syncing with the saved token", async () => {
   const github = new FakeGitHub();
   const a = device(github);
   const b = device(github);
@@ -467,8 +470,22 @@ test("restoring from a recovery record resumes syncing when a token is already s
   b.sync.joinFromLink(linkFor(SECRET_Y)); // a different secret
   await b.sync.connect({ repo: REPO, token: TOKEN });
   assert.equal(b.sync.isRunning(), true);
-  b.sync.joinFromRecord(buildRecoveryRecord(a.sync.settings, { appId: APP }));
+  const record = buildRecoveryRecord(a.sync.settings, { appId: APP });
+
+  // By default the device keeps its connection: restoring over it is usually a mistake.
+  assert.throws(() => b.sync.joinFromRecord(record), { code: "record-replaces-connection" });
+  assert.equal(b.sync.settings.secret, SECRET_Y, "the connection was not touched");
+  assert.equal(b.sync.isRunning(), true, "and it is still syncing");
+
+  // Confirmed (B's key is the wrong one), it switches and restarts with the token it has.
+  b.sync.joinFromRecord(record, { replaceConnection: true });
+  assert.equal(b.sync.settings.secret, a.sync.settings.secret);
   assert.equal(b.sync.isRunning(), true, "sync was restarted after the key changed");
+
+  // The record it already uses is not a replacement, and a device with no connection needs no confirming.
+  assert.equal(b.sync.joinFromRecord(record), true);
+  b.sync.disconnect();
+  assert.equal(b.sync.joinFromRecord(record), true);
   b.sync.stop();
 });
 
@@ -786,6 +803,42 @@ test("a lower counter is reported as a rollback without lowering the remembered 
   await b.sync.sync();
   assert.equal(github.calls.filter((c) => c.download).length, downloadsBefore + 1, "the new version was read");
   assert.equal(b.sync.status().state, "ok");
+});
+
+test("rollback counters survive moving to another project and back, and the older one-dataset entry is read (R12)", async () => {
+  const github = new FakeGitHub();
+  const a = device(github);
+  const b = device(github);
+  a.set("one");
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  await join(a, b);
+  const aName = `${a.sync.settings.deviceId}.bin`;
+  const old = { ...github.files.get(aName) };
+  a.set("two");
+  await a.sync.sync();
+  await b.sync.sync();
+  assert.equal(highestRemembered(b, a), 2);
+
+  // B syncs another project for a while (a new key, so its own counters there), then comes back.
+  await b.sync.connect({ repo: REPO, token: TOKEN, project: "elsewhere" });
+  b.set("elsewhere");
+  await b.sync.sync();
+
+  // Meanwhile A's older file is put back. Coming back, B must still know A had reached 2.
+  github.files.set(aName, { ...old });
+  github.version++;
+  await join(a, b);
+  assert.equal(b.sync.status().code, "rollback", "the first project's counters were kept");
+  assert.equal(highestRemembered(b, a), 2);
+
+  // An app that stored counters before 2026-12-16 kept one dataset as { dataset, highest }; it is read.
+  const c = device(github);
+  c.storage.setItem(
+    `${APP}:highest-counters`,
+    JSON.stringify({ dataset: JSON.stringify([REPO, APP]), highest: { [aName.slice(0, 16)]: 2 } }),
+  );
+  await join(a, c);
+  assert.equal(c.sync.status().code, "rollback", "the older entry's counter for A was used");
 });
 
 test("the browser hooks are injected: start() never touches window or document", async () => {

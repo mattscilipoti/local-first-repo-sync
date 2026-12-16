@@ -179,6 +179,25 @@ test("readable device files need --force, and without the link every file does",
   assert.equal(github.files.size, 2);
 });
 
+test("a format v1 file is listed as v1, not 'unreadable', and needs --force to delete", async () => {
+  // Squirrel Tracks' old files: v2 code cannot read them (SPEC.md §5 calls them malformed), but they
+  // decrypt with the old app's key and may be the only copy of old data.
+  const { github, link, names } = await scenario();
+  const old = github.files.get(names[0]);
+  old.bytes = Uint8Array.from([1, ...old.bytes.slice(1)]);
+  const env = { REPO_SYNC_LINK: link };
+  const listed = await runCli(["list", REPO, "--app", APP], { github, env });
+  assert.match(listed.output, new RegExp(`${names[0]}.*format v1`));
+  await runCli(["delete", REPO, "--unreadable", "--yes", "--app", APP], { github, env });
+  assert.ok(github.files.has(names[0]), "--unreadable left the v1 file alone");
+  const named = await runCli(["delete", REPO, names[0], "--yes", "--app", APP], { github, env });
+  assert.equal(named.code, 1);
+  assert.match(named.output, /Refusing to delete/);
+  const forced = await runCli(["delete", REPO, names[0], "--yes", "--force", "--app", APP], { github, env });
+  assert.equal(forced.code, 0);
+  assert.equal(github.files.has(names[0]), false, "--force deletes it");
+});
+
 test("a file from a newer format version is not 'unreadable' and needs --force to delete", async () => {
   const { github, link, names } = await scenario();
   const newer = github.files.get(names[0]);
