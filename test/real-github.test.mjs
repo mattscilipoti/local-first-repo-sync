@@ -3,7 +3,7 @@
 // missing folder, history by date, two devices syncing through a real repository, a state above 1 MB, and
 // optionally a repository with no commits.
 //
-// Opt-in only. It runs when both of these are set, and is skipped otherwise (as in CI):
+// Opt-in only: `npm run test:github` runs it, with both of these set; a plain `node --test` skips it (as does CI):
 //
 //   REPO_SYNC_TEST_REPO   owner/name of a PRIVATE repository kept for this test, never one with real data
 //   REPO_SYNC_TEST_TOKEN  a fine-grained token for that repository only, "Contents: Read and write"
@@ -30,6 +30,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import * as Y from "yjs";
 import { RepoSync } from "../src/repo-sync.js";
+import * as format from "../src/format.js";
 import { GitHubTransport, gitBlobSha } from "../src/transports/github.js";
 import { devicesDir, snapshotsOf } from "../src/names.js";
 import { memoryStorage } from "./helpers.js";
@@ -37,10 +38,16 @@ import { memoryStorage } from "./helpers.js";
 const repo = process.env.REPO_SYNC_TEST_REPO;
 const token = process.env.REPO_SYNC_TEST_TOKEN;
 const emptyRepo = process.env.REPO_SYNC_TEST_EMPTY_REPO;
-const skip = repo && token ? false : "set REPO_SYNC_TEST_REPO and REPO_SYNC_TEST_TOKEN to run against real GitHub";
-// In a plain `node --test` a skip is right. Under `npm run test:github` it would look like a pass while
-// checking nothing, so there a missing variable is an error.
-if (skip && process.env.npm_lifecycle_event === "test:github") throw new Error(skip);
+const wanted = process.env.npm_lifecycle_event === "test:github";
+const skip = !wanted
+  ? "real GitHub is opt-in: run `npm run test:github`"
+  : repo && token
+    ? false
+    : "set REPO_SYNC_TEST_REPO and REPO_SYNC_TEST_TOKEN to run against real GitHub";
+// Only `npm run test:github` runs these, even where the variables are set (the devcontainer sets them): they take
+// a minute, write commits, and a plain `node --test` runs files side by side, which two writers to one repository
+// turn into conflicts. Under that script a missing variable is an error, since a skip would look like a pass.
+if (wanted && skip) throw new Error(skip);
 
 const APP = "repo-sync-it";
 const run = `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "")}-${randomHex(4)}`;
@@ -148,7 +155,7 @@ describe("real GitHub", { skip }, () => {
     assert.deepEqual((await transport.list(folder)).files, []);
   });
 
-  test("RepoSync: two devices sync through a real repository, and a third with another key is reported", async () => {
+  test("RepoSync: two devices sync through a real repository, and a file under another key is reported", async () => {
     const a = device();
     await a.sync.connect({ repo, token });
     a.set("from-a");
@@ -167,12 +174,20 @@ describe("real GitHub", { skip }, () => {
     assert.deepEqual(a.keys(), ["from-a", "from-b"]);
     assert.equal(snapshotsOf((await transport.list(dir)).files).length, 2, "one file per device");
 
-    // A device that joined with a different secret writes a file the others cannot read (SPEC.md §5,
-    // wrong-key); they must say so rather than ignore it.
-    const c = device();
-    await joinWith(c, randomSecret());
-    c.set("from-c");
-    await c.sync.sync();
+    // A file sealed under a different secret (SPEC.md §5, wrong-key): the others must say so rather than ignore
+    // it. It is written directly: since R13 a device whose key is in doubt writes no first file, so joining
+    // with another secret no longer makes one.
+    const strayId = "8888888888888888";
+    const strayFile = await format.seal({
+      secret: randomSecret(),
+      appId: APP,
+      project,
+      deviceId: strayId,
+      counter: 1,
+      plaintext: Y.encodeStateAsUpdate(new Y.Doc()),
+      iv: crypto.getRandomValues(new Uint8Array(format.IV_BYTES)),
+    });
+    await transport.write(dir, `${strayId}.bin`, strayFile, { message: "integration test: a file under another key" });
     await a.sync.sync();
     assert.deepEqual(a.keys(), ["from-a", "from-b"], "nothing merged from the wrong key");
     assert.deepEqual(
@@ -181,7 +196,7 @@ describe("real GitHub", { skip }, () => {
     );
     assert.equal(a.sync.status().code, "other-device-key");
 
-    for (const d of [a, b, c]) d.sync.stop();
+    for (const d of [a, b]) d.sync.stop();
   });
 
   test("RepoSync: a state above 1 MB writes and reads through GitHub", async () => {

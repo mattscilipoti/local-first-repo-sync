@@ -33,6 +33,9 @@ type Status struct {
 	Code       string
 	Names      []string // up to 3 files, sorted, for the file-related codes
 	CanReplace bool
+	// Detail is the technical reason behind an error state (for example the network error's text), for an app's
+	// log or a "details" line. It is never a secret: errors carry no token or key. Empty when there is no error.
+	Detail string
 }
 
 type skipped struct{ sha, kind string }
@@ -456,7 +459,7 @@ func (d *Device) Status() Status {
 		if d.lastErr.Kind == "network" {
 			state = "offline"
 		}
-		return Status{State: state, Code: d.lastErr.Code}
+		return Status{State: state, Code: d.lastErr.Code, Detail: d.lastErr.Detail}
 	}
 	switch d.ownFileProblem() {
 	case Newer:
