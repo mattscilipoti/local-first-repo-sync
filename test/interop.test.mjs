@@ -9,57 +9,14 @@
 // `node --test`; set REQUIRE_GO=1 to make a missing Go a failure instead (the devcontainer has it).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import * as Y from "yjs";
 import * as format from "../src/format.js";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
 import { buildRecoveryRecord, parseRecoveryRecord, recoveryRecordToJSON } from "../src/recovery.js";
 import { device, keysOfState } from "./helpers.js";
 import { serveFake } from "./serve-fake.mjs";
+import { skip, buildGo, cleanupGo, runGo, stateWith, keysReceived, hex } from "./go-helper.mjs";
 
-const goDir = new URL("../reference/go/", import.meta.url).pathname;
-const hex = (b) => Buffer.from(b).toString("hex");
 const GO_DEVICE = "9999999999999999";
-
-function goVersion() {
-  const out = spawnSync("go", ["version"], { encoding: "utf8" });
-  const match = out.status === 0 && /go(\d+)\.(\d+)/.exec(out.stdout);
-  return match ? [Number(match[1]), Number(match[2])] : null;
-}
-const version = goVersion();
-const haveGo = version && (version[0] > 1 || version[1] >= 27);
-const skip = haveGo ? false : "Go 1.27 or later not found (REQUIRE_GO=1 makes this a failure)";
-if (!haveGo && process.env.REQUIRE_GO) throw new Error(skip);
-
-const workDir = mkdtempSync(join(tmpdir(), "interop-"));
-const binary = join(workDir, "interop");
-
-/** A Yjs update holding the given keys in the map "items", the state a Go device carries as plain bytes. */
-const stateWith = (...keys) => {
-  const doc = new Y.Doc();
-  for (const key of keys) doc.getMap("items").set(key, true);
-  return Y.encodeStateAsUpdate(doc);
-};
-
-/** One run of the Go device. Secret and token go in on standard input, as in the helper's contract. */
-function runGo(request) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, [], { stdio: ["pipe", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (err += d));
-    child.on("close", (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`go helper exited ${code}: ${err}`))));
-    child.stdin.end(JSON.stringify(request));
-  });
-}
-
-/** The keys of every state the Go device merged, as one list. */
-const keysReceived = (answer) =>
-  (answer.receivedHex ?? []).flatMap((h) => keysOfState(new Uint8Array(Buffer.from(h, "hex")))).sort();
 
 async function setup() {
   const github = new FakeGitHub();
@@ -68,12 +25,8 @@ async function setup() {
   return { github, server, base };
 }
 
-test.before(() => {
-  if (!haveGo) return;
-  const build = spawnSync("go", ["build", "-o", binary, "./cmd/interop"], { cwd: goDir, encoding: "utf8" });
-  assert.equal(build.status, 0, `go build failed:\n${build.stderr}`);
-});
-test.after(() => rmSync(workDir, { recursive: true, force: true }));
+test.before(buildGo);
+test.after(cleanupGo);
 
 test("a file written by JavaScript is read by Go, and one written by Go is read by JavaScript", { skip }, async () => {
   const { github, server, base } = await setup();

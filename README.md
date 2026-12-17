@@ -89,7 +89,9 @@ npm run vectors          # regenerate test-vectors/; must change nothing unless 
 npm run lint:workflows   # actionlint on .github/workflows (installed by the devcontainer)
 npm run test:github      # against real GitHub: needs REPO_SYNC_TEST_REPO and REPO_SYNC_TEST_TOKEN for a
                          # private repository kept for testing; REPO_SYNC_TEST_EMPTY_REPO, optional, adds a
-                         # one-time check of a repository with no commits (see test/real-github.test.mjs)
+                         # one-time check of a repository with no commits (see test/real-github.test.mjs).
+                         # Also runs the Go reference against GitHub (test/real-github-go.test.mjs)
+npm run clean:test-repo  # lists files an interrupted real-GitHub run left under integration/; add `-- --yes` to remove
 ```
 
 The devcontainer has everything installed. CI runs the tests on Node 22, 24 and 26 and the Python check.

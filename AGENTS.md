@@ -10,6 +10,12 @@ These apply to every AI model and tool in this repo. Read [README.md](README.md)
 - **Two implementations must agree.** `node --test` and `python3 test/verify_vectors.py` both pass before any
   change to the spec, the reference code or the vectors is considered done. Python is deliberately independent of the
   JavaScript; do not make it import the reference code.
+- **Real-GitHub tests run only when a change could need them.** `npm run test:github` writes commits to the test
+  repository and takes about a minute, so run it after changes to a transport (`src/transports/`,
+  `reference/go/github.go`), the download or write path, the Go or JavaScript device's round logic, or the
+  cross-language helper, and not after every edit. Plain `node --test` never runs it. The token comes from the
+  devcontainer's environment (`REPO_SYNC_TEST_TOKEN`); never print it or put it in a file. After an interrupted
+  run, `npm run clean:test-repo` lists leftovers (add `-- --yes` to remove them).
 - **Secrets stay out.** Never put a real secret, token or recovery record in a file, a test, a log or a commit. The
   vectors use a fixed, public, made-up secret. Keep real tokens out of AI conversations.
 - **Not independently security-reviewed.** Say so when describing the project. Do not claim the format is safe for

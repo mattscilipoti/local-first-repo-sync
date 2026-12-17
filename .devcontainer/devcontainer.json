@@ -12,6 +12,10 @@
   "containerEnv": {
     "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
   },
+  "remoteEnv": {
+    "REPO_SYNC_TEST_REPO": "mattscilipoti/test_repo_sync",
+    "REPO_SYNC_TEST_TOKEN": "${localEnv:GH_REPO_SYNC_TEST_TOKEN}"
+  },
   "features": {
     "ghcr.io/devcontainers/features/common-utils:2": {
       "username": "vscode",

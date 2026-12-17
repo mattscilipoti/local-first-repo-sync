@@ -88,7 +88,10 @@ func main() {
 	}
 	app := &bytesApp{state: state}
 	d := reposync.NewDevice(req.AppID, req.DeviceID, app, &http.Client{Timeout: 10 * time.Second})
-	d.BaseURL = req.BaseURL
+	// Empty means the real api.github.com, the Device's default; tests against the fake give their own address.
+	if req.BaseURL != "" {
+		d.BaseURL = req.BaseURL
+	}
 	if req.CheckRecord != "" {
 		out := answer{Result: "ok"}
 		if err := d.JoinFromRecord([]byte(req.CheckRecord), false); err != nil {
@@ -114,6 +117,7 @@ func main() {
 	out := answer{Result: "ok"}
 	if err := d.Connect(req.Repo, req.Token); err != nil {
 		out.Result = errorCode(err)
+		fmt.Fprintln(os.Stderr, "interop: connect:", err)
 	}
 	// Connect forgets earlier changes (it starts afresh), so the app's change is announced after it, as a
 	// real app's edits come after it has connected.
@@ -126,6 +130,9 @@ func main() {
 	}
 	s := d.Status()
 	out.Status = status{State: s.State, Code: s.Code, Names: s.Names}
+	if s.Detail != "" {
+		fmt.Fprintln(os.Stderr, "interop: status detail:", s.Detail)
+	}
 	for _, r := range app.received {
 		out.ReceivedHex = append(out.ReceivedHex, hex.EncodeToString(r))
 	}
