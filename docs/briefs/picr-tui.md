@@ -80,7 +80,7 @@ Test it against `httptest.Server` that behaves as SPEC.md §6 describes. Real Gi
 ### 3. The round
 
 The logic that makes the rules hold. Each line names the rule it protects; SPEC.md §9 is the acceptance list and
-**every item on it needs a Go test**:
+**every item on it needs a Go test**, and the scenarios are the shortest way to get most of them:
 
 - Only ever write this device's own file (R1). The `deviceId` is 8 random bytes as 16 hex digits, kept for life.
 - Write only when local state changed since the last write, or this device has no file yet. An idle poll writes
@@ -129,8 +129,12 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 ### 6. Tests
 
 - Every vector, as in §1 above.
-- Every item of SPEC.md §9 (items 2 to 12), against an in-process fake of GitHub. The JavaScript fake
-  (`src/testing/fake-github.js`) is the model for what it must do.
+- **The round scenarios:** write a Go runner for `test-scenarios/rounds-v2.json` and pass every scenario. Read
+  `test-scenarios/README.md` first; `test/scenarios.test.mjs` is the JavaScript runner to copy from. The runner
+  needs a small in-process fake of GitHub (the `httptest` server from §2 plus the scripted behaviour in `host`
+  steps) and the toy app (a set of strings, merged by union). The scenarios cover items 2 to 13 of SPEC.md §9 except
+  the ones that need a real clock or storage, so add Go tests for those: a returning device keeps its `deviceId`
+  and its highest counters across restarts.
 - **A cross-language test, once both exist:** a file written by the Go code is read by the JavaScript package, and
   the other way round. Do this by hand first (a throwaway repository, the TUI and picr-web), then, if it is worth
   it, as a script. It is the only check that the two implementations agree beyond the vectors.

@@ -285,6 +285,9 @@ The first app's working defaults, which a new app can copy:
 
 ## 9. What an implementation must test (the acceptance list)
 
+The round rules (items 2 to 13) also have shared scenarios in [`test-scenarios/rounds-v2.json`](test-scenarios/rounds-v2.json),
+which an implementation in any language runs with its own runner (see that folder's README).
+
 Each item names the rules it tests.
 
 1. Every positive and negative vector.
