@@ -15,7 +15,7 @@ all 24 round scenarios (`cd reference/go && go test ./...`), so the spec is know
 checked at commit `9530641`; **copy from the commit the owner names, and note it** in a comment beside the copy.
 
 It is a reference, not a published library, and not independently security-reviewed. It does not import any
-picr code and has no persistence, locking or timers. So the TUI's work is to **adapt it to picr**: copy it into
+picr code and has no locking or timers; its persistence is a small `Storage` interface with a file implementation. So the TUI's work is to **adapt it to picr**: copy it into
 `internal/reposync/` (or similar), connect it to picr's data and storage, and add what a real app needs. The JavaScript
 is still there to read, but the Go reference is the closer model.
 
@@ -91,10 +91,12 @@ add in the TUI:
 `Device` is the whole round (R1 to R14) and `Status()` is the §12 table. Copy it with `toy.go` left behind. What the
 reference does **not** do, and the TUI must:
 
-- **Keep state across runs.** The reference holds `deviceId`, the secret, the token and the highest counters in
-  memory. The TUI must store them (see "How the TUI stores secrets" above) and load them at start. A returning
-  device keeps its `deviceId` so it replaces its own file, and keeps its highest counters so it can still report
-  a rollback (R12). Losing the counters never causes a false rollback, but it can miss one.
+- **Choose where state lives.** `OpenDevice` keeps `deviceId`, the secret, the token and the highest counters in a
+  `Storage` (`storage.go`) and restores them at start. `FileStorage` is a 0600 JSON file; if the TUI has its own
+  database or uses the keychain (see "How the TUI stores secrets" above), implement the three-method `Storage`
+  over it instead. A returning device keeps its `deviceId` so it replaces its own file, and keeps its highest
+  counters so it can still report a rollback (R12); losing the counters never causes a false rollback, but it
+  can miss one. Keep one process per store: there is no lock.
 - **Lock and schedule.** `Device` is for one goroutine. If the TUI runs a background loop, put one lock around
   `Sync`, the edits that call `MarkChanged`, and `Status`. R8 still holds: an idle poll writes nothing.
 - **Connect the app.** `Device` takes an `App` with `Encode() []byte` and `Merge([]byte) error`. Section 4 below is
@@ -153,8 +155,8 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 - Every vector, as in section 1.
 - **The round scenarios:** copy `reference/go/scenarios_test.go` and run `test-scenarios/rounds-v2.json` (copy it,
   with its README, with the commit noted). It holds its own fake GitHub and the toy app, so it runs unchanged against
-  the copied `Device`. Pass every scenario. Then add Go tests for what the scenarios do not cover: a returning
-  device keeps its `deviceId` and highest counters across restarts, and the locking, if there is a loop.
+  the copied `Device`. Pass every scenario. Also copy `storage_test.go` (restarts: id, connection and counters kept) and, if you implement
+  `Storage` yourself, run the same checks against it. Add tests for the locking, if there is a loop.
 - **Break it on purpose.** The scenarios once missed that removing the R3 guard (never overwrite an unreadable own
   file) still passed; that was fixed by giving the device a local edit in those scenarios. For each rule you rely on,
   remove its line in the copy and check that some scenario fails. A rule no test notices is a rule nobody checks.
@@ -193,4 +195,5 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
   to work around.
 - The reference has only been run against a fake GitHub, not real GitHub. It has been checked against the JavaScript
   through that fake (a file one writes, the other reads), with opaque state, not picr's real data.
-- Restarts, persistence and concurrency are not exercised by anything in this repository.
+- Restarts are exercised (`storage_test.go`, and the interop test with a storage file), against the fake only. Two
+  processes on one store, and concurrency within one, are not.

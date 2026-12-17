@@ -51,6 +51,10 @@ type Device struct {
 
 	settings *Settings
 
+	// storage, when set (OpenDevice), keeps the connection, device id and counters across restarts.
+	storage    Storage
+	storageErr error
+
 	// randRead makes the secret and newIV makes each write's IV. Both default to crypto/rand. R14: an app must
 	// not replace newIV; it is a field only so that a test in this package can fix the IV.
 	randRead io.Reader
@@ -146,6 +150,7 @@ func (d *Device) JoinFromLink(link string) bool {
 	}
 	d.resetState()
 	d.settings = &Settings{Repo: repo, Project: project, Secret: secret, Token: token}
+	d.saveConnection()
 	return true
 }
 
@@ -193,6 +198,7 @@ func (d *Device) Connect(repo, token string) error {
 		}
 		d.settings = &Settings{Repo: repo, Project: project, Token: token, Secret: secret, NewSecretUnwritten: true}
 	}
+	d.saveConnection() // before the round: a crash during it must not lose the secret this device just made
 	d.Sync()
 	return nil
 }
@@ -209,7 +215,10 @@ func (d *Device) recordCounter(device string, counter uint64) (rollback bool) {
 	if counter < before {
 		return true
 	}
-	d.highest[key] = counter
+	if counter > before {
+		d.highest[key] = counter
+		d.saveCounters()
+	}
 	return false
 }
 
@@ -382,7 +391,10 @@ func (d *Device) push() error {
 		d.known[name] = sha
 		d.recordCounter(d.DeviceID, counter)
 		delete(d.rollbacks, name)
-		d.settings.NewSecretUnwritten = false
+		if d.settings.NewSecretUnwritten {
+			d.settings.NewSecretUnwritten = false
+			d.saveConnection()
+		}
 		d.dirty = false
 		d.replaceOwn = false
 		return nil

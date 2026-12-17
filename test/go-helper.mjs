@@ -53,8 +53,9 @@ export function runGo(request) {
     child.stderr.on("data", (d) => (err += d));
     child.on("close", (code) => {
       if (code !== 0) return reject(new Error(`go helper exited ${code}: ${err}`));
-      // The helper explains an error answer on standard error; show it, since the answer holds only the code.
-      if (err) console.error(err.trimEnd());
+      // The helper explains an error answer on standard error. Some tests expect one, so it is shown only when
+      // asked for (INTEROP_VERBOSE=1), for finding out why an answer was not "ok".
+      if (err && process.env.INTEROP_VERBOSE) console.error(err.trimEnd());
       resolve(JSON.parse(out));
     });
     child.stdin.end(JSON.stringify(request));

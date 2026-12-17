@@ -8,11 +8,14 @@
 // Needs Go 1.27 or later. Without it the tests are skipped with a note, so a machine without Go can still run
 // `node --test`; set REQUIRE_GO=1 to make a missing Go a failure instead (the devcontainer has it).
 import test from "node:test";
+import { mkdtempSync as makeTempDir, readFileSync, rmSync as removeFile } from "node:fs";
+import { tmpdir as tempRoot } from "node:os";
+import { join as joinPath } from "node:path";
 import assert from "node:assert/strict";
 import * as format from "../src/format.js";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
 import { buildRecoveryRecord, parseRecoveryRecord, recoveryRecordToJSON } from "../src/recovery.js";
-import { device, keysOfState } from "./helpers.js";
+import { device, keysOfState, memoryStorage } from "./helpers.js";
 import { serveFake } from "./serve-fake.mjs";
 import { skip, buildGo, cleanupGo, runGo, stateWith, keysReceived, hex } from "./go-helper.mjs";
 
@@ -185,6 +188,47 @@ test("both languages refuse the same recovery records with the same code (R9, R1
       assert.equal(go.result, jsCode, `${name}: Go says ${go.result}, JavaScript says ${jsCode}`);
     }
   } finally {
+    await server.close();
+  }
+});
+
+test("a Go device restarted from its storage file carries on, and JavaScript can take over that storage (same keys and shapes)", { skip }, async () => {
+  const { github, server, base } = await setup();
+  const dir = makeTempDir(joinPath(tempRoot(), "interop-store-"));
+  const storageFile = joinPath(dir, "store.json");
+  try {
+    // First run: start sync. Second run, a new process: no link, no token; everything comes from the file.
+    const first = await runGo({ ...base, storageFile, stateHex: hex(stateWith("one")) });
+    assert.equal(first.status.state, "ok", JSON.stringify(first.status));
+    const second = await runGo({ ...base, token: "", storageFile, stateHex: hex(stateWith("one", "two")), edited: true });
+    assert.equal(second.status.state, "ok", JSON.stringify(second.status));
+    assert.equal(second.deviceId, first.deviceId, "the device id is kept for life (SPEC.md §2)");
+    assert.equal(second.secret, first.secret);
+    const file = () => new Uint8Array(github.files.get(`${first.deviceId}.bin`).bytes);
+    const open = () => format.open({ secret: first.secret, appId: "test-app", project: "test-app", deviceId: first.deviceId, file: file() });
+    assert.equal((await open()).counter, 2, "the restarted device counted on from its own file");
+    assert.equal([...github.files.keys()].filter((name) => name.endsWith(".bin")).length, 1, "one file: it replaced its own");
+
+    // JavaScript opens the very same store: the stored connection and device id mean the same in both languages,
+    // so JavaScript is now that device, and carries on counting from where Go stopped.
+    const stored = JSON.parse(readFileSync(storageFile, "utf8"));
+    const storage = memoryStorage();
+    for (const [key, value] of Object.entries(stored)) storage.setItem(key, value);
+    const js = device(github, { storage, project: "test-app", appId: "test-app" });
+    assert.equal(js.sync.settings.secret, first.secret);
+    assert.equal(js.sync.settings.deviceId, first.deviceId);
+    assert.equal(js.sync.settings.token, TOKEN);
+    js.sync.start(); // as an app does at launch: it listens for edits and runs its first round
+    while (js.sync.status().state === "syncing") await new Promise((resolve) => setTimeout(resolve, 5));
+    js.set("from-js");
+    await js.sync.sync();
+    js.sync.stop();
+    assert.equal(js.sync.status().state, "ok", js.sync.status().message);
+    const after = await open();
+    assert.equal(after.counter, 3, "JavaScript continued Go's counter");
+    assert.deepEqual(keysOfState(after.plaintext), ["from-js", "one", "two"]);
+  } finally {
+    removeFile(dir, { recursive: true, force: true });
     await server.close();
   }
 });

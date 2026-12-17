@@ -13,16 +13,20 @@ Run it: `cd reference/go && go test ./...`
 | `github.go` | SPEC.md §6: the GitHub calls (verify, list with ETag, download by blob sha, write own file). |
 | `device.go` | The round (R1 to R14) and the status table of SPEC.md §12. Single goroutine; an app adds its own lock and timer. |
 | `record.go` | SPEC.md §7 and §8: `SyncLink`, `BuildRecoveryRecord`, `ParseRecoveryRecord` (R9, R10) and `JoinFromRecord` with its refusals. JSON only. |
+| `storage.go`, `persist.go` | Storage across restarts: the `Storage` interface, `MemoryStorage`, `FileStorage` (one 0600 JSON file, replaced atomically), and `OpenDevice`, which restores the device id, connection and highest counters. `Disconnect`. Same keys and shapes as the JavaScript package. |
 | `toy.go` | The toy app of `test-scenarios/README.md`: a set of strings, merged by union. |
+| `storage_test.go` | Restarts: id kept, connection and counters restored, rollback still noticed, secret made by `Connect` survives a failed first round, damaged stores, file modes. |
 | `record_test.go` | The record and link: every refusal and its code, restoring, and links that round trip. |
 | `format_test.go` | Every positive and negative vector in `test-vectors/v2.json`. |
 | `scenarios_test.go` | The runner for `test-scenarios/rounds-v2.json`, with its own fake of GitHub. |
 | `cmd/interop` | One run of a Go device, driven by `test/interop.test.mjs`, which checks the JavaScript package and this reference against one repository. See below. |
 
 An app supplies its own `App` (encode its whole state, merge another's) and calls `MarkChanged` after its own
-edits and never after a merge (R8). A Go app should keep `deviceId`, the secret, the token and the highest counters
-somewhere durable; this reference keeps them in memory, because where they live is the app's choice
-(see `docs/briefs/picr-tui.md`).
+edits and never after a merge (R8). `OpenDevice(appID, app, client, storage)` keeps the device id, the secret, the
+token and the highest counters in a `Storage`, and restores them at the next start; `NewDevice` keeps nothing. The
+`FileStorage` file holds the secret and the token: it is created 0600, so keep it out of backups you do not trust,
+version control and logs. An app with its own database, or the OS keychain, implements the three-method `Storage`
+instead (see `docs/briefs/picr-tui.md`). A failed save does not stop a round; `StorageError()` reports it.
 
 ## Checking against the JavaScript
 
@@ -30,10 +34,12 @@ somewhere durable; this reference keeps them in memory, because where they live 
 JavaScript device in-process and a Go device (`cmd/interop`, built on the fly) against it, and checks that a file
 one writes the other reads, that the Go device keeps counting from its own file across separate runs (R11), that
 neither writes on an idle round (R8), and that both give the same status code and file names (SPEC.md §12) and the
-same refusal (R5). It needs Go 1.27; without it the tests are skipped (`REQUIRE_GO=1` makes that a failure). The Go
+same refusal (R5), and that a Go device restarted from its storage file carries on, and that JavaScript can take over
+that same storage and keep counting. It needs Go 1.27; without it the tests are skipped (`REQUIRE_GO=1` makes that a failure). The Go
 side carries the state as opaque bytes, because the two apps' data models differ and the format never looks inside.
 Run against the fake, not real GitHub.
 
-Not covered here: restarts of one long-lived process (separate runs are checked by the interop test), the readable
+Not covered here: locking and timers (an app adds its own), more than one process on one storage file (there is no
+lock), the readable
 text form of a record that the JavaScript also accepts (it is an app's convenience, not in SPEC.md §8), the retrieval
 check and reminder (not part of the wire contract either), and any user interface.
