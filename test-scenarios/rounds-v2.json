@@ -435,7 +435,7 @@
     "R3",
     "§9.5"
    ],
-   "why": "This device's own file fails the key check, but another device's file reads: the key is right and the file is stale. Nothing is written until the user chooses to replace it.",
+   "why": "This device's own file fails the key check, but another device's file reads: the key is right and the file is stale. Nothing is written until the user chooses to replace it. A local edit made while it is held is kept, not published.",
    "repo": {
     "files": [
      {
@@ -477,10 +477,21 @@
      }
     },
     {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
      "op": "round",
      "expect": {
       "puts": 0,
       "ownFile": "unchanged",
+      "items": [
+       "a1",
+       "a2",
+       "b1"
+      ],
       "status": {
        "state": "own-file-unreadable",
        "code": "own-file-old-key",
@@ -496,6 +507,7 @@
       "ownFile": {
        "items": [
         "a1",
+        "a2",
         "b1"
        ]
       },
@@ -602,7 +614,7 @@
     "R3",
     "§9.5"
    ],
-   "why": "A damaged own file is never overwritten by a round, only by the user's explicit choice.",
+   "why": "A damaged own file is never overwritten by a round, only by the user's explicit choice. A local edit made while it is held is kept, not published.",
    "repo": {
     "files": [
      {
@@ -637,10 +649,20 @@
      }
     },
     {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
      "op": "round",
      "expect": {
       "puts": 0,
       "ownFile": "unchanged",
+      "items": [
+       "a1",
+       "a2"
+      ],
       "status": {
        "state": "own-file-unreadable",
        "code": "own-file-damaged",
@@ -655,7 +677,8 @@
       "puts": 1,
       "ownFile": {
        "items": [
-        "a1"
+        "a1",
+        "a2"
        ]
       },
       "status": {
@@ -672,7 +695,7 @@
     "R3",
     "§9.5"
    ],
-   "why": "An own file that is not a version 2 file (here version 1) is left alone until the user chooses.",
+   "why": "An own file that is not a version 2 file (here version 1) is left alone until the user chooses. A local edit made while it is held is kept, not published.",
    "repo": {
     "files": [
      {
@@ -705,6 +728,28 @@
        "canReplace": true
       }
      }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "ownFile": "unchanged",
+      "items": [
+       "a1",
+       "a2"
+      ],
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-malformed",
+       "canReplace": true
+      }
+     }
     }
    ]
   },
@@ -714,7 +759,7 @@
     "R3",
     "§9.6"
    ],
-   "why": "An own file from a newer format version is never overwritten, not even by choice: the user updates the app.",
+   "why": "An own file from a newer format version is never overwritten, not even by choice: the user updates the app. A local edit made while it is held is kept, not published.",
    "repo": {
     "files": [
      {
@@ -741,6 +786,27 @@
       "result": "ok",
       "puts": 0,
       "ownFile": "unchanged",
+      "status": {
+       "state": "needs-app-update",
+       "code": "own-file-newer"
+      }
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "ownFile": "unchanged",
+      "items": [
+       "a1",
+       "a2"
+      ],
       "status": {
        "state": "needs-app-update",
        "code": "own-file-newer"
