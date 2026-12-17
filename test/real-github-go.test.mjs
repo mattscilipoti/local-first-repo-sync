@@ -39,6 +39,20 @@ const run = `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "")
 const project = `integration/${run}-go`;
 const dir = devicesDir(project);
 
+
+/**
+ * Remove every file in a folder, and check again after a pause. GitHub's listing can lag a moment behind a write
+ * (a file written just before was missing from the first listing, and was left behind), so one pass is not enough.
+ */
+async function clearFolder(transport, folder) {
+  for (let pass = 0; pass < 4; pass++) {
+    const { files = [] } = await transport.list(folder);
+    for (const file of files) await transport.remove(folder, file.name, { sha: file.sha, message: "integration test: clean up" });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (pass > 0 && files.length === 0) return;
+  }
+}
+
 describe("Go against real GitHub", { skip }, () => {
   let transport;
 
@@ -53,8 +67,7 @@ describe("Go against real GitHub", { skip }, () => {
   after(async () => {
     cleanupGo();
     if (!transport) return;
-    const { files = [] } = await transport.list(dir);
-    for (const file of files) await transport.remove(dir, file.name, { sha: file.sha, message: "integration test: clean up" });
+    await clearFolder(transport, dir);
   });
 
   test("a file written by JavaScript is read by Go, and one written by Go is read by JavaScript, through GitHub", async () => {
@@ -118,8 +131,7 @@ describe("Go against real GitHub", { skip }, () => {
         sync.stop();
       }
     } finally {
-      const { files = [] } = await transport.list(dirB);
-      for (const file of files) await transport.remove(dirB, file.name, { sha: file.sha, message: "integration test: clean up" });
+      await clearFolder(transport, dirB);
     }
   });
 });

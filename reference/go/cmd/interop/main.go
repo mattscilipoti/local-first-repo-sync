@@ -52,6 +52,9 @@ type request struct {
 	// CheckRecord, when set, only parses that record for a device of AppID and answers with the result's code:
 	// nothing is connected and no host is called.
 	CheckRecord string `json:"checkRecord"`
+	// StorageFile, when set, makes the device remember in that file (OpenDevice): its id, connection and counters.
+	// DeviceID is then ignored, and a run that finds a stored connection syncs with it instead of connecting.
+	StorageFile string `json:"storageFile"`
 	// Rounds is how many extra rounds to run after connecting.
 	Rounds int `json:"rounds"`
 }
@@ -61,6 +64,7 @@ type answer struct {
 	Status      status   `json:"status"`
 	ReceivedHex []string `json:"receivedHex"`
 	Secret      string   `json:"secret"`
+	DeviceID    string   `json:"deviceId"`
 	// Link and Record are what this device would give another device or the user (SPEC.md §7, §8).
 	Link   string `json:"link"`
 	Record string `json:"record"`
@@ -87,7 +91,17 @@ func main() {
 		fail(err)
 	}
 	app := &bytesApp{state: state}
-	d := reposync.NewDevice(req.AppID, req.DeviceID, app, &http.Client{Timeout: 10 * time.Second})
+	client := &http.Client{Timeout: 10 * time.Second}
+	d := reposync.NewDevice(req.AppID, req.DeviceID, app, client)
+	if req.StorageFile != "" {
+		storage, err := reposync.OpenFileStorage(req.StorageFile)
+		if err != nil {
+			fail(err)
+		}
+		if d, err = reposync.OpenDevice(req.AppID, app, client, storage); err != nil {
+			fail(err)
+		}
+	}
 	// Empty means the real api.github.com, the Device's default; tests against the fake give their own address.
 	if req.BaseURL != "" {
 		d.BaseURL = req.BaseURL
@@ -115,10 +129,13 @@ func main() {
 		}
 	}
 	out := answer{Result: "ok"}
-	if err := d.Connect(req.Repo, req.Token); err != nil {
+	if req.Token == "" && d.Settings() != nil {
+		d.Sync() // a restart: the stored connection and token are used as they are
+	} else if err := d.Connect(req.Repo, req.Token); err != nil {
 		out.Result = errorCode(err)
 		fmt.Fprintln(os.Stderr, "interop: connect:", err)
 	}
+	out.DeviceID = d.DeviceID
 	// Connect forgets earlier changes (it starts afresh), so the app's change is announced after it, as a
 	// real app's edits come after it has connected.
 	if req.Edited && out.Result == "ok" {
