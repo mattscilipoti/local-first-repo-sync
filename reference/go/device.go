@@ -149,6 +149,8 @@ func (d *Device) JoinFromLink(link string) bool {
 // Connect is the user entering a repository and token. It is the one explicit action that may make a new secret
 // (R6), and it refuses to when the repository already holds snapshots this device could not read (R5). It then
 // runs the first round. Errors in that round are not returned: they are the Status.
+//
+// Connect starts the device afresh, so a MarkChanged made before it is forgotten: announce edits after it.
 func (d *Device) Connect(repo, token string) error {
 	repo, token = strings.TrimSpace(repo), strings.TrimSpace(token)
 	if !validRepo(repo) {
