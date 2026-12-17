@@ -16,6 +16,7 @@ import { join } from "node:path";
 import * as Y from "yjs";
 import * as format from "../src/format.js";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
+import { buildRecoveryRecord, parseRecoveryRecord, recoveryRecordToJSON } from "../src/recovery.js";
 import { device, keysOfState } from "./helpers.js";
 import { serveFake } from "./serve-fake.mjs";
 
@@ -158,6 +159,78 @@ test("both languages give the same status code for the same situation (SPEC.md �
     const jsRefused = await device(github).sync.connect({ repo: REPO, token: TOKEN }).catch((error) => error.code);
     assert.equal(refused.result, "repo-has-data");
     assert.equal(refused.result, jsRefused, "same refusal");
+  } finally {
+    await server.close();
+  }
+});
+
+test("a recovery record or sync link made by one language restores a device in the other (SPEC.md §7, §8)", { skip }, async () => {
+  const { github, server, base } = await setup();
+  try {
+    const js = device(github);
+    js.set("from-js");
+    await js.sync.connect({ repo: REPO, token: TOKEN });
+
+    // JavaScript's record restores a Go device, which then reads the JavaScript device's file.
+    const record = recoveryRecordToJSON(buildRecoveryRecord(js.sync.settings, { appId: "test-app" }));
+    const restored = await runGo({ ...base, secret: "", record, stateHex: hex(stateWith("from-go")) });
+    assert.equal(restored.result, "ok");
+    assert.equal(restored.status.code, "ok");
+    assert.deepEqual(keysReceived(restored), ["from-js"]);
+
+    // Go's record and link restore a JavaScript device (a new one, with nothing else), which reads Go's file.
+    const fromRecord = device(github);
+    fromRecord.sync.joinFromRecord(parseRecoveryRecord(restored.record));
+    assert.equal(fromRecord.sync.settings.secret, js.sync.settings.secret);
+    await fromRecord.sync.connect({ repo: REPO, token: TOKEN });
+    assert.deepEqual(fromRecord.keys(), ["from-go", "from-js"]);
+
+    const fromLink = device(github);
+    assert.equal(fromLink.sync.joinFromLink(restored.link), true, "JavaScript reads the link Go wrote");
+    assert.equal(fromLink.sync.settings.secret, js.sync.settings.secret);
+    assert.equal(fromLink.sync.settings.project, "test-app");
+    // and the other way: Go reads a link JavaScript wrote, including the repository and project in it.
+    const link = js.sync.syncLink("https://example.org/app");
+    const goFromLink = await runGo({ ...base, deviceId: "7777777777777777", secret: new URLSearchParams(link.split("#")[1]).get("secret"), stateHex: hex(stateWith("z")) });
+    assert.equal(goFromLink.status.code, "ok");
+    assert.equal(link.split("#")[1], restored.link.split("#")[1], "both languages write the same fragment, in the same order");
+  } finally {
+    await server.close();
+  }
+});
+
+test("both languages refuse the same recovery records with the same code (R9, R10, SPEC.md §12)", { skip }, async () => {
+  const { github, server, base } = await setup();
+  try {
+    const js = device(github);
+    js.sync.joinFromLink(`#repo=${REPO}&project=test-app&secret=AAECAwQFBgcICQoLDA0ODw`);
+    const good = buildRecoveryRecord(js.sync.settings, { appId: "test-app" });
+    const cases = {
+      "older schema": { ...good, schema: "local-first-recovery/1" },
+      "newer schema": { ...good, schema: "local-first-recovery/3" },
+      "unknown format version": { ...good, format: { version: 3 } },
+      "kdf contradicts the version": { ...good, format: { ...good.format, kdf: "PBKDF2-SHA256" } },
+      "salt contradicts the version": { ...good, format: { ...good.format, salt: "elsewhere" } },
+      "ivBytes contradicts the version": { ...good, format: { ...good.format, ivBytes: 16 } },
+      "descriptive format fields left out": { ...good, format: { version: 2 } },
+      "bad repository": { ...good, repo: "nonsense" },
+      "short secret": { ...good, secret: "short" },
+      "bad project": { ...good, project: "../x" },
+      "other host": { ...good, host: "gitlab" },
+      "key generation 2": { ...good, keyGeneration: 2 },
+      "another app's record": { ...good, app: "different-app" },
+    };
+    for (const [name, record] of Object.entries(cases)) {
+      const fresh = device(github);
+      let jsCode = "ok";
+      try {
+        fresh.sync.joinFromRecord(record);
+      } catch (error) {
+        jsCode = error.code;
+      }
+      const go = await runGo({ ...base, checkRecord: JSON.stringify(record) });
+      assert.equal(go.result, jsCode, `${name}: Go says ${go.result}, JavaScript says ${jsCode}`);
+    }
   } finally {
     await server.close();
   }

@@ -112,8 +112,7 @@ reference does **not** do, and the TUI must:
   - A file found unusable is remembered by sha and not downloaded again until the sha changes.
   - A `409` or `422` on write: list, merge, retry once; if that fails, stop until the next round (R4).
 - **Known limits of the reference.** When the device's own file is unreadable it cannot read its counter, so the
-  counter its replacement carries is not specified (SPEC.md does not say either). Links are read, not written; the
-  recovery record is not implemented. Both are in section 5 below.
+  counter its replacement carries is not specified (SPEC.md does not say either).
 
 ### 4. The adapter to picr's data
 
@@ -132,17 +131,21 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 - **Setup:** `picr sync setup`: repository `owner/name` and a fine-grained token limited to that repository with
   "Contents: Read and write". Read the token from a hidden prompt or from the environment, never from an argument.
   Warn when the repository is public.
-- **Start sync (first device):** generate the secret (16 random bytes from `crypto/rand`, base64url without
-  padding; the user never chooses it, R2), an explicit confirmation (R6), then print the link (§7) for the other
-  devices. The link carries the key, so say so.
-- **Join:** `picr sync join <link>`, which accepts the link from the picr-web app too (the `#` fragment form), then
-  asks for this device's own token.
+- **Start sync (first device):** `Device.Connect` with no secret generates it (16 random bytes from `crypto/rand`,
+  base64url without padding; the user never chooses it, R2); the TUI asks for an explicit confirmation first (R6),
+  then prints `SyncLink(...)` (§7) for the other devices. The link carries the key, so say so.
+- **Join:** `picr sync join <link>` calls `JoinFromLink`, which accepts the link from the picr-web app too (the `#`
+  fragment form; the interop test checks both directions), then asks for this device's own token.
 - **Status:** one line per state, driven by the code, not by text. SPEC.md §12 lists every code and the order in
   which `status()` chooses one; implement that table exactly. The wording is yours; `src/messages.js` has the
   JavaScript defaults to borrow from.
-- **Recovery record:** write the §8 record to a file the user chooses (mode 0600) and say plainly to keep it
-  outside this machine. Restoring takes the record, refuses an unknown `schema` or `format.version` (R9), and
-  derives every parameter from the version alone (R10).
+- **Recovery record:** `reference/go/record.go` has `BuildRecoveryRecord`, `ParseRecoveryRecord` and `JoinFromRecord`;
+  copy it with `record_test.go`. Write the record (`JSON()`) to a file the user chooses (mode 0600) and say plainly
+  to keep it outside this machine. Restoring refuses an unknown `schema` or `format.version` as
+  `record-unsupported` (R9) and a record that contradicts its version as `record-invalid` (R10); both codes are in
+  SPEC.md §12. A record for a device that already syncs with another key is refused (`record-replaces-connection`)
+  unless the user confirmed it. The reference reads and writes the JSON record only; the JavaScript also accepts a
+  readable text form, which is an app's convenience and not in SPEC.md.
 - **Export:** keep the TUI's existing export. It is the owner's backup, and the way in for data from before sync.
 
 ### 6. Tests
