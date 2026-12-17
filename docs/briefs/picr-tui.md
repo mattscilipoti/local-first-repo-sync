@@ -7,13 +7,21 @@ picr's data lives on one device. This brief is about syncing it the way [the pic
 each device publishes its whole state, encrypted, as one file in a private GitHub repository the owner controls,
 and merges the other devices' files. Devices need not be online together, and there is no server.
 
-**There is no Go package.** The JavaScript package (`RepoSync`) cannot be imported from Go. What exists for Go is
-the wire format: [SPEC.md](../../SPEC.md) and the vectors in `test-vectors/v2.json`. The TUI implements that
-format itself, in Go. So this brief is larger than the web one: the TUI writes the sync round as well as the
-adapter to its own data.
+**There is no Go library to import, but there is a Go reference to copy from.** The JavaScript package
+(`RepoSync`) cannot be used from Go. What exists for Go is the wire format ([SPEC.md](../../SPEC.md) and the vectors
+in `test-vectors/v2.json`) and [`reference/go/`](../../reference/go/), written from that spec: the format, the
+GitHub calls, the round rules (R1 to R14) and the status table, standard library only. It passes every vector and
+all 24 round scenarios (`cd reference/go && go test ./...`), so the spec is known to be implementable in Go. It was
+checked at commit `9530641`; **copy from the commit the owner names, and note it** in a comment beside the copy.
 
-Read this brief, then SPEC.md in full (§1 merge, §2 names, §4 key, §5 file and counter, §6 GitHub, §7 link, §8
-recovery record, §9 acceptance list, §12 status codes). SPEC.md and the vectors are the authority where this brief is unclear.
+It is a reference, not a published library, and not independently security-reviewed. It does not import any
+picr code and has no persistence, locking or timers. So the TUI's work is to **adapt it to picr**: copy it into
+`internal/reposync/` (or similar), connect it to picr's data and storage, and add what a real app needs. The JavaScript
+is still there to read, but the Go reference is the closer model.
+
+Read this brief, then `reference/go/README.md`, then SPEC.md in full (§1 merge, §2 names, §4 key, §5 file and
+counter, §6 GitHub, §7 link, §8 recovery record, §9 acceptance list, §12 status codes). SPEC.md and the vectors are
+the authority where this brief or the reference is unclear.
 
 ## Rules for this session
 
@@ -50,51 +58,62 @@ These are stored or permanent, so settle them first.
 
 ## What to build
 
-### 1. The format, in Go, checked against the vectors first
+Start from `reference/go/`. Steps 1 to 3 below say what each file already does and what the TUI must still add
+or check; step 1 comes first because the vectors are the authority and everything else depends on them.
 
-A package, for example `internal/reposync/format`, with no network and no picr types:
+### 1. The format: copy `format.go` and `names.go`, and check them against the vectors first
 
-- `field(s)`, the key and the key check (HKDF-SHA-256, SPEC.md §4), `Seal` and `Open` of a file (§5), and the five
-  read results `ok`, `malformed`, `newer`, `wrong-key`, `damaged`.
-- A test that loads `test-vectors/v2.json` (copy it into the repository with the commit it came from noted; do not
-  edit it) and reproduces **every positive vector byte for byte** and gives the stated outcome for **every
-  negative one**. Do this before anything else. The IV is random in use, so the positive vectors need a seam that
-  lets a test supply the IV; SPEC.md §5 (R14) says how, and that the default must be `crypto/rand`. Each positive
-  vector also gives `payloadHex` (counter then state), so a failure can be found step by step.
-- Go's `crypto/hkdf` (Go 1.24 and later), `crypto/aes` and `crypto/cipher` are enough; no third-party crypto.
-  Look up the latest Go version and use it.
-- The secret is used as its UTF-8 text, never decoded from base64 (SPEC.md §4).
-- A counter is 8 bytes big-endian and must stay at or below 2^53 - 1 (a larger value is `malformed`).
+- **Copy** `reference/go/format.go` and `names.go` (key and key check by HKDF-SHA-256, `Seal` and `Open`, the five
+  read results `ok`, `malformed`, `newer`, `wrong-key`, `damaged`). Do not rewrite them: the point of the
+  reference is that these bytes are already right.
+- **Copy `format_test.go`** and the vectors it loads (`test-vectors/v2.json`, with the commit it came from noted;
+  never edit it). It reproduces every positive vector byte for byte and gives the stated outcome for every negative
+  one. Run it before anything else, in the TUI's own repository, so a copying slip shows at once.
+- `Seal` takes the IV as an argument so the vectors can fix it. **R14:** a real write uses fresh bytes from
+  `crypto/rand` every time. In the reference only `Device` makes the IV, and it is an unexported field. Keep it so:
+  the TUI must not offer a way to set it.
+- The reference needs Go 1.24 or later (`crypto/hkdf`); it is on 1.27. Look up the latest Go release when the TUI's
+  `go.mod` is set.
 
-### 2. The GitHub transport
+### 2. The GitHub transport: copy `github.go`
 
-A second package, `internal/reposync/github`, using `net/http` with the headers in SPEC.md §6. It does verify,
-list (with the `ETag`), download by **blob sha** (not the contents API: it changes bytes, SPEC.md §6), check the
-downloaded bytes against the sha (every positive vector has a `githubContent` and `blobSha` to test the decoding and
-the sha), and write own file with the stale-sha retry. Note the empty-repository cases
-(`404` on list, `409` on commits).
+It has verify, list with the `ETag`, download by **blob sha** (never the contents API, which changes bytes, SPEC.md
+§6), the check of the downloaded bytes against the sha, and the write of the device's own file. Things to check or
+add in the TUI:
 
-Test it against `httptest.Server` that behaves as SPEC.md §6 describes. Real GitHub is checked by hand (below).
-`test/transport-contract.test.mjs` in this repository is the list of behaviours a transport must show; mirror it.
+- It uses `net/http` with a `*http.Client` you give it. Set a timeout; the reference leaves it to the caller.
+- Its errors carry the stable codes of SPEC.md §12 (`Error.Code`). Keep them.
+- Real GitHub is checked by hand (section 7 below), as the reference's tests use a fake.
+- `test/transport-contract.test.mjs` is the list of behaviours a transport must show.
 
-### 3. The round
+### 3. The round: copy `device.go`, then add what an app needs
 
-The logic that makes the rules hold. Each line names the rule it protects; SPEC.md §9 is the acceptance list and
-**every item on it needs a Go test**, and the scenarios are the shortest way to get most of them:
+`Device` is the whole round (R1 to R14) and `Status()` is the §12 table. Copy it with `toy.go` left behind. What the
+reference does **not** do, and the TUI must:
 
-- Only ever write this device's own file (R1). The `deviceId` is 8 random bytes as 16 hex digits, kept for life.
-- Write only when local state changed since the last write, or this device has no file yet. An idle poll writes
-  nothing, and merging a remote file does not cause a write (R8).
-- Counter: write `max(written, read from own file) + 1`, reading the device's own file first (R11). Remember the
-  highest counter seen per device and report a lower one as a rollback; an equal one is not (R12).
-- Never overwrite this device's file when it is `malformed`, `newer`, `wrong-key` or `damaged` (R3).
-- No secret and the directory already holds files: refuse to create one; the user must give a link or recovery
-  record (R5). Creating a secret is an explicit user action (R6), and the directory is listed again just before
-  the first write (R7).
-- A device that took its secret from a link or record, has no file, has read no other device's file, and finds a
-  file `wrong-key` does not write its first file (R13).
-- Remember unusable files by sha and do not download them again until the sha changes.
-- A `409` or `422` on write: list, merge, retry once; if that fails, stop until the next round (R4).
+- **Keep state across runs.** The reference holds `deviceId`, the secret, the token and the highest counters in
+  memory. The TUI must store them (see "How the TUI stores secrets" above) and load them at start. A returning
+  device keeps its `deviceId` so it replaces its own file, and keeps its highest counters so it can still report
+  a rollback (R12). Losing the counters never causes a false rollback, but it can miss one.
+- **Lock and schedule.** `Device` is for one goroutine. If the TUI runs a background loop, put one lock around
+  `Sync`, the edits that call `MarkChanged`, and `Status`. R8 still holds: an idle poll writes nothing.
+- **Connect the app.** `Device` takes an `App` with `Encode() []byte` and `Merge([]byte) error`. Section 4 below is
+  picr's. Call `MarkChanged()` after the TUI's own edits and **never after a merge** (R8).
+- **Check what you copied still holds.** The reference's rules, for the TUI to keep:
+  - Only this device's own file is ever written, and nothing is ever deleted (R1).
+  - The counter written is `max(written, read from own file) + 1` (R11); a lower one from another device is a
+    rollback and an equal one is not (R12).
+  - An own file that is `malformed`, `newer`, `wrong-key` or `damaged` is never overwritten, except by
+    `ReplaceOwnFile` after the user chose it, and never for `newer` (R3).
+  - With no secret and files already in the directory, refuse to make one (R5); making one is an explicit user
+    action (R6), with a re-list before the first write (R7).
+  - A device with a given secret, no file of its own, no other file read and a `wrong-key` file writes nothing
+    (R13).
+  - A file found unusable is remembered by sha and not downloaded again until the sha changes.
+  - A `409` or `422` on write: list, merge, retry once; if that fails, stop until the next round (R4).
+- **Known limits of the reference.** When the device's own file is unreadable it cannot read its counter, so the
+  counter its replacement carries is not specified (SPEC.md does not say either). Links are read, not written; the
+  recovery record is not implemented. Both are in section 5 below.
 
 ### 4. The adapter to picr's data
 
@@ -128,16 +147,18 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 
 ### 6. Tests
 
-- Every vector, as in §1 above.
-- **The round scenarios:** write a Go runner for `test-scenarios/rounds-v2.json` and pass every scenario. Read
-  `test-scenarios/README.md` first; `test/scenarios.test.mjs` is the JavaScript runner to copy from. The runner
-  needs a small in-process fake of GitHub (the `httptest` server from §2 plus the scripted behaviour in `host`
-  steps) and the toy app (a set of strings, merged by union). The scenarios cover items 2 to 13 of SPEC.md §9 except
-  the ones that need a real clock or storage, so add Go tests for those: a returning device keeps its `deviceId`
-  and its highest counters across restarts.
+- Every vector, as in section 1.
+- **The round scenarios:** copy `reference/go/scenarios_test.go` and run `test-scenarios/rounds-v2.json` (copy it,
+  with its README, with the commit noted). It holds its own fake GitHub and the toy app, so it runs unchanged against
+  the copied `Device`. Pass every scenario. Then add Go tests for what the scenarios do not cover: a returning
+  device keeps its `deviceId` and highest counters across restarts, and the locking, if there is a loop.
+- **Break it on purpose.** The scenarios once missed that removing the R3 guard (never overwrite an unreadable own
+  file) still passed; that was fixed by giving the device a local edit in those scenarios. For each rule you rely on,
+  remove its line in the copy and check that some scenario fails. A rule no test notices is a rule nobody checks.
 - **A cross-language test, once both exist:** a file written by the Go code is read by the JavaScript package, and
   the other way round. Do this by hand first (a throwaway repository, the TUI and picr-web), then, if it is worth
-  it, as a script. It is the only check that the two implementations agree beyond the vectors.
+  it, as a script. It is the only check that the two implementations agree beyond the vectors and the scenarios
+  (they were written from the same spec and, for the round, with the JavaScript at hand).
 - The adapter: idempotent merge, order does not matter, later stamp wins, tombstone survives, unknown schema
   refused.
 
@@ -150,16 +171,23 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 
 ## Done means
 
-- Every positive and negative vector passes in Go, and every item of SPEC.md §9 has a Go test.
+- The copied format code passes every positive and negative vector, and the copied scenarios pass, in the TUI's
+  repository.
+- Every item of SPEC.md §9 has a Go test, either a scenario or one of the TUI's own.
+- The TUI keeps `deviceId`, secret, token and counters across runs.
 - The TUI sets up, starts sync, joins from a link, shows status by code, and saves and restores a recovery record.
 - The TUI and picr-web read each other's files through a throwaway repository, by hand.
 - The README says how syncing works, where the secret and token are kept, and that the format is not
   independently security-reviewed.
-- Anything SPEC.md does not make clear is written down for the owner, not guessed.
+- Anything SPEC.md or the reference does not make clear is written down for the owner, not guessed.
 
 ## What is not verified
 
 - Behaviour with states much above 1.5 MB, under sustained rate limiting and with expiring tokens (SPEC.md §6).
-- No Go implementation of the format has been written yet, so SPEC.md has never been implemented from the text
-  alone in Go. If a step above turns out to be underspecified, that is a finding for the owner, not something to
-  work around.
+- The Go reference was written with the JavaScript round logic open beside it, so passing the scenarios shows that
+  the spec, the vectors and the scenarios are enough to implement the round in Go; it does not show that the prose
+  alone would have been. If a step turns out to be underspecified, that is a finding for the owner, not something
+  to work around.
+- The reference has only been run against a fake GitHub. It has not been run against real GitHub, and nothing has
+  yet read a file written by the Go code in JavaScript, or the other way round.
+- Restarts, persistence and concurrency are not exercised by anything in this repository.
