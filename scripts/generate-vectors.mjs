@@ -2,11 +2,20 @@
 // only changes when the format does. Run: node scripts/generate-vectors.mjs
 // A changed vector file is a wire-format change and needs a new format version.
 import { writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import * as f from "../reference/format.mjs";
 
 const hex = (b) => Buffer.from(b).toString("hex");
 const unhex = (s) => new Uint8Array(Buffer.from(s, "hex"));
 const text = new TextEncoder();
+
+// What GitHub's blobs API returns for a file (SPEC.md §6): standard base64 with padding, broken into lines of
+// 60 characters, each followed by "\n" (the last one too). Built here by hand, not with the package's decoder,
+// so the vector does not depend on the code it checks. git's blob id is SHA-1 of "blob <size>\0" + the bytes.
+const githubContent = (bytes) => (Buffer.from(bytes).toString("base64").match(/.{1,60}/g) ?? []).map((l) => l + "\n").join("");
+// DataView is big-endian by default, whatever the machine's own byte order.
+const counterBytes = (n) => { const b = Buffer.alloc(8); new DataView(b.buffer, b.byteOffset).setBigUint64(0, BigInt(n)); return b; };
+const blobSha = (bytes) => createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 
 const secret = "AAECAwQFBgcICQoLDA0ODw"; // the bytes 00..0f, base64url
 const iv = (start) => Uint8Array.from({ length: 12 }, (_, i) => start + i);
@@ -31,12 +40,16 @@ for (const c of cases) {
     counter: c.counter,
     ivHex: hex(c.iv),
     plaintextHex: hex(c.plaintext),
+    // The encrypted payload (SPEC.md §5): the 8-byte big-endian counter, then the state.
+    payloadHex: hex(Buffer.concat([counterBytes(c.counter), c.plaintext])),
     keyHex: hex(await f.deriveKey(secret, c)),
     keyInfoHex: hex(f.keyInfo(c)),
     keyCheckInfoHex: hex(f.keyCheckInfo(c)),
     keyCheckHex: hex(keyCheck),
     additionalDataHex: hex(f.additionalData({ ...c, keyCheck })),
     fileHex: hex(file),
+    blobSha: blobSha(file),
+    githubContent: githubContent(file),
     path: `${c.project ? c.project + "/" : ""}devices/${c.deviceId}.bin`,
   });
 }

@@ -154,6 +154,12 @@ being put back.
 risk stays negligible below about 2^32 writes under one key). A device that writes once a minute for a year is
 near 5×10^5.
 
+**Fixed IV in tests (R14).** The positive vectors fix the IV so that the file bytes are reproducible. Every real
+write MUST use 12 fresh random bytes from the platform's cryptographic generator, a new set each time. An
+implementation therefore needs one place where a test can supply the IV, and its default MUST be that generator
+(in Go, `crypto/rand`; the replacement can be an unexported field, or a function variable set only from
+`_test.go`). An app MUST NOT replace it. Reusing an IV under one key breaks AES-GCM.
+
 ### Reading a file
 
 Read the first byte, then:
@@ -188,8 +194,16 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
 - **Download**: `GET /repos/{repo}/git/blobs/{sha}` with the `sha` from the listing, and decode its base64
   `content`. Do not download through the contents API: it serves a file that has no zero byte as text, converted
   from a guessed encoding to UTF-8, in its raw and its JSON forms alike (found 2026-12-15; most small snapshots
-  have no zero byte). The `sha` is git's blob id, SHA-1 of `blob <size>\0` followed by the bytes; a reader SHOULD
-  check the downloaded bytes against it. Skip a file whose `sha` was already merged or written by this device.
+  have no zero byte). The `sha` is git's blob id, SHA-1 of `blob <size>\0` followed by the bytes (`<size>` in
+  decimal, no padding); a reader SHOULD check the downloaded bytes against it. Skip a file whose `sha` was already
+  merged or written by this device.
+  - **Decoding `content`.** It is standard base64 (alphabet `A-Za-z0-9+/`, `=` padding) with a `"\n"` after every
+    60 characters, the last line included, and `encoding` is `"base64"`; a reader MUST refuse any other
+    `encoding` as `unexpected`. Remove all whitespace, then decode strictly. In Go, `base64.StdEncoding` already
+    skips `\r` and `\n`, but strip them anyway so the code does not depend on it. Do not use the URL-safe alphabet
+    here: it is used only for the secret and the link. Every positive vector carries `githubContent` and
+    `blobSha` for this.
+  - **Writing `content`.** Send standard base64 with padding and no line breaks (GitHub accepts both).
 - **Write own file**: `PUT /repos/{repo}/contents/{dir}/{deviceId}.bin` with JSON `{message, content (base64),
   sha}`; `sha` is the file's current sha and is omitted only when this device has no file yet. Commit message:
   `Sync from device <first 8 hex digits of deviceId>`. On `409` or `422` (the sha was stale, for example another
@@ -291,6 +305,7 @@ Each item names the rules it tests.
     an equal counter is not a rollback (R12).
 12. A device that joined with a wrong secret, in a repository whose files all fail its key check, writes nothing
     and reports that its key probably differs; with the right secret it writes on its first round (R13).
+13. Two writes of the same state under the same key have different IVs, from the platform's generator by default (R14).
 
 ## 10. Threat model
 
@@ -316,3 +331,75 @@ history and wherever the link is pasted.
 2. Rotation and `keyGeneration` semantics (design notes §16, stage 4, as revised by §17).
 3. Whether `deviceId` should be registered somewhere so a lost device's file can be named in the app.
 4. Maximum state size and what to do beyond it (needs a real-repository test).
+
+## 12. Status and error codes
+
+An implementation reports what it found as a **code**, so an app can show its own words, in its own language, and
+so two implementations (and their tests) can agree on what happened. The codes and the rule for choosing one are
+part of the contract. The **wording is not**: every message in `src/messages.js` is only a default. A code never
+changes meaning; a new meaning gets a new code. `test/status-codes.test.mjs` checks this table against the
+reference implementation.
+
+### Operation errors
+
+Reported when the user asks for something and it is refused or fails. The operation did nothing.
+
+| Code | Meaning |
+| --- | --- |
+| `invalid-repo` | The repository is not `owner/name`. |
+| `invalid-project` | `project` breaks the §2 form. |
+| `invalid-token` | The token does not look like a GitHub token. |
+| `repo-has-data` | The devices directory holds snapshots and this device has no secret for them (R5), or a device that created its secret found another device's file before its first write (R7). |
+| `record-unsupported` | A recovery record with a `schema` or `format.version` this implementation does not know (R9). |
+| `record-invalid` | A recovery record that is known but malformed, or whose fields contradict its version (R10). |
+| `record-wrong-app` | A recovery record whose `app` is not this app's `appId`. |
+| `record-replaces-connection` | Restoring a record would replace this device's existing (repository, project, secret) and the user has not confirmed. |
+
+### Round errors
+
+A round (§6) that fails sets one of these. `status()` reports it with state `offline` for `network` and `error` for
+the rest. A later successful round clears it. Local data is never lost (§9.9).
+
+| Code | Meaning |
+| --- | --- |
+| `network` | The host could not be reached. |
+| `token-rejected` | HTTP 401. |
+| `rate-limited` | HTTP 403 with `X-RateLimit-Remaining: 0`. |
+| `forbidden` | Any other HTTP 403. |
+| `not-found` | HTTP 404 on a call other than listing the devices directory. |
+| `host-error` | Any other unexpected HTTP status. |
+| `read-only-token` | The repository answered, but `permissions.push` is `false`. |
+| `conflict` | The write's `sha` was stale and the one retry also failed (R4). |
+| `unexpected` | Anything else, for example a blob that does not match its `sha`. |
+| plus `repo-has-data` | As above, found during a round. |
+
+### Status
+
+`status()` returns `{ state, code }` (and a message the app may replace). The state is the coarse group; the code is
+the exact case. Choose the **first row that applies**, in this order; the order matters, because several conditions
+can hold at once.
+
+| # | Condition | State | Code |
+| --- | --- | --- | --- |
+| 1 | The device has no connection settings. | `not-set-up` | `not-set-up` |
+| 2 | It has settings but no token. | `needs-token` | `needs-token` |
+| 3 | The last round failed. | `offline` for `network`, else `error` | the round error code |
+| 4 | This device's own file is `newer`. | `needs-app-update` | `own-file-newer` |
+| 5 | Own file `damaged`. | `own-file-unreadable` | `own-file-damaged` |
+| 6 | Own file `malformed`. | `own-file-unreadable` | `own-file-malformed` |
+| 7 | Own file `wrong-key`, some other file is `wrong-key`, and no other file reads. | `own-file-unreadable` | `key-mismatch` |
+| 8 | Own file `wrong-key`, and another device's file reads. | `own-file-unreadable` | `own-file-old-key` |
+| 9 | Own file `wrong-key`, otherwise. | `own-file-unreadable` | `own-file-unchecked` |
+| 10 | Another device's file is `newer`. | `needs-app-update` | `newer-file` |
+| 11 | Another file is `wrong-key` and this device has no readable file of its own. | `error` | `this-device-key` |
+| 12 | Another file is `wrong-key`, this device's file reads, and another device's file reads too. | `error` | `other-device-key` |
+| 13 | Another file is `wrong-key`, this device's file reads, and no other device's file reads. | `error` | `keys-differ` |
+| 14 | Another file is `damaged`. | `error` | `damaged-file` |
+| 15 | Another file is `malformed`. | `error` | `malformed-file` |
+| 16 | A device's counter went back (R12). | `rollback` | `rollback` |
+| 17 | A round is running, or none has succeeded yet. | `syncing` | `syncing` |
+| 18 | Otherwise. | `ok` | `ok` |
+
+Rows 5 to 9 also say whether the user may choose to replace this device's file (`canReplace`): true for 5, 6, 8
+and 9, false for 7 (R3). Row 4 never allows it. Rows 11 to 15 carry the names of up to 3 files, sorted. `ok` means
+this device's last round worked, not that every device agrees.

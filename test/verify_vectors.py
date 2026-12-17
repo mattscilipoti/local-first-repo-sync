@@ -3,7 +3,7 @@
 It does not import the JavaScript reference. If this and the JavaScript tests both pass, the
 spec is implementable from the vectors alone. Run: python3 test/verify_vectors.py
 """
-import json, struct, sys, pathlib
+import json, struct, sys, pathlib, hashlib, base64
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -54,6 +54,12 @@ for p in v2["positive"]:
     check(p["name"] + " file", (bytes([2]) + kcv + bytes.fromhex(p["ivHex"]) + ct).hex() == p["fileHex"])
     outcome, counter, plain = open_file(v2["secret"], p["appId"], p["project"], p["deviceId"], bytes.fromhex(p["fileHex"]))
     check(p["name"] + " open", outcome == "ok" and counter == p["counter"] and plain.hex() == p["plaintextHex"])
+
+    check(p["name"] + " payload", payload.hex() == p["payloadHex"])
+    # §6 Download: GitHub's base64 is wrapped in lines of 60 characters; the blob id is git's SHA-1.
+    file = bytes.fromhex(p["fileHex"])
+    check(p["name"] + " github content", base64.b64decode("".join(p["githubContent"].split()), validate=True) == file)
+    check(p["name"] + " blob sha", hashlib.sha1(b"blob %d\0" % len(file) + file).hexdigest() == p["blobSha"])
 
 for n in v2["negative"]:
     outcome, _, _ = open_file(n["secret"], n["appId"], n["project"], n["deviceId"], bytes.fromhex(n["fileHex"]))

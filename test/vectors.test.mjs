@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as ref from "../reference/format.mjs";
 import * as pkg from "../src/format.js";
+import { gitBlobSha } from "../src/transports/github.js";
 
 const load = (name) => JSON.parse(readFileSync(new URL(`../test-vectors/${name}`, import.meta.url)));
 const unhex = (s) => new Uint8Array(Buffer.from(s, "hex"));
@@ -28,6 +29,12 @@ for (const [name, f] of [["reference", ref], ["package", pkg]]) {
       assert.equal(opened.outcome, "ok");
       assert.equal(opened.counter, p.counter);
       assert.equal(hex(opened.plaintext), p.plaintextHex);
+      assert.equal(p.payloadHex, hex(Buffer.concat([Buffer.from(new BigUint64Array([BigInt(p.counter)]).buffer).reverse(), unhex(p.plaintextHex)])));
+      // §6 Download: GitHub's base64 comes in lines of 60 characters; the blob id is git's SHA-1 of the bytes.
+      const wrapped = p.githubContent;
+      assert.ok(wrapped.endsWith("\n") && wrapped.split("\n").slice(0, -2).every((line) => line.length === 60));
+      assert.equal(hex(Buffer.from(wrapped.replace(/\s/g, ""), "base64")), p.fileHex);
+      assert.equal(await gitBlobSha(unhex(p.fileHex)), p.blobSha);
       assert.equal(p.path, `${p.project ? p.project + "/" : ""}devices/${p.deviceId}.bin`);
     });
   }

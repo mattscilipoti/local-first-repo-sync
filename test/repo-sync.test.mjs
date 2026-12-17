@@ -1025,3 +1025,21 @@ test("our own damaged or malformed file is held, not overwritten, until the user
     assert.equal(reloaded.sync.status().state, "ok");
   }
 });
+
+test("each write uses a fresh IV from the platform generator unless a test supplies one (§9.13, R14)", async () => {
+  const github = new FakeGitHub();
+  const a = device(github);
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  const name = `${a.sync.settings.deviceId}.bin`;
+  const ivOf = () => Buffer.from(github.files.get(name).bytes).subarray(5, 17).toString("hex");
+  const seen = new Set([ivOf()]);
+  for (const value of ["two", "three", "four"]) {
+    a.set(value);
+    await a.sync.sync();
+    seen.add(ivOf());
+  }
+  assert.equal(seen.size, 4, "four writes, four different IVs");
+  // Sealing the same state twice with no IV given is refused: the IV is never defaulted to a fixed value.
+  const ctx = { secret: SECRET_X, appId: APP, project: APP, deviceId: "0123456789abcdef", counter: 1, plaintext: new Uint8Array(0) };
+  await assert.rejects(format.seal(ctx));
+});
