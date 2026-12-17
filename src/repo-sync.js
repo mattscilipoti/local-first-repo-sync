@@ -18,7 +18,7 @@
 import * as format from "./format.js";
 import { RepoSyncError, textFor } from "./errors.js";
 import { devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "./names.js";
-import { parseRecoveryRecord, RECOVERY_RECORD_SCHEMA } from "./recovery.js";
+import { parseRecoveryRecord } from "./recovery.js";
 import { GitHubTransport } from "./transports/github.js";
 
 export { RepoSyncError };
@@ -296,8 +296,9 @@ export class RepoSync {
     let parsed;
     try {
       parsed = parseRecoveryRecord(record); // R9, R10: unknown or contradictory records are never used
-    } catch {
-      throw this.#fail(record?.schema === RECOVERY_RECORD_SCHEMA ? "record-invalid" : "record-unsupported", { kind: "input" });
+    } catch (error) {
+      // SPEC.md §12: unsupported for a schema or format version we do not know (R9), invalid for the rest.
+      throw this.#fail(error.code === "record-unsupported" ? "record-unsupported" : "record-invalid", { kind: "input" });
     }
     // The appId is part of the key, so another app's record could never read this app's files.
     if (parsed.app !== this.appId) throw this.#fail("record-wrong-app", { kind: "input" });

@@ -76,6 +76,14 @@ export function recoveryRecordToText(record) {
   ].join("\n");
 }
 
+/**
+ * An Error carrying its SPEC.md §12 code: "record-unsupported" when the record's schema or format version is
+ * one this app does not know (R9), "record-invalid" for anything else wrong with it (R10 included).
+ */
+function refuse(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
 /** Parse and validate a record (JSON text, the text of recoveryRecordToText(), or an object). Throws a plain-language Error. */
 export function parseRecoveryRecord(input) {
   let record = input;
@@ -85,25 +93,25 @@ export function parseRecoveryRecord(input) {
     } catch {
       record = parseRecoveryRecordText(input);
       if (!record)
-        throw new Error("That is not a recovery record. Use the downloaded .json file, or the text from Copy as text.");
+        throw refuse("record-unsupported", "That is not a recovery record. Use the downloaded .json file, or the text from Copy as text.");
     }
   }
   // R9: refuse a schema or format version we do not know.
   if (!record || record.schema !== RECOVERY_RECORD_SCHEMA)
-    throw new Error("That is not a recovery record, or it is from a newer app version.");
+    throw refuse("record-unsupported", "That is not a recovery record, or it is from a newer app version.");
   const expected = FORMATS[record.format?.version];
-  if (!expected) throw new Error("The recovery record uses a file format this app cannot read.");
+  if (!expected) throw refuse("record-unsupported", "The recovery record uses a file format this app cannot read.");
   // R10: a record whose descriptive fields contradict its version is refused, so a tampered record
   // cannot look like it redirects key derivation.
   for (const [field, value] of Object.entries(record.format))
     if (field in expected && value !== expected[field])
-      throw new Error(`The recovery record's format does not match its version (${field}).`);
-  if (!validAppId(record.app)) throw new Error("The recovery record does not name a valid app.");
-  if ((record.host ?? "github") !== "github") throw new Error("The recovery record is for a host this app cannot use.");
-  if (!validRepo(record.repo)) throw new Error("The recovery record has no valid repository.");
-  if (!validProject(record.project)) throw new Error("The recovery record names a project folder this app cannot use.");
-  if (!validSecret(record.secret)) throw new Error("The recovery record has no valid secret.");
-  if ((record.keyGeneration ?? 1) !== 1) throw new Error("The recovery record uses a key version this app cannot read.");
+      throw refuse("record-invalid", `The recovery record's format does not match its version (${field}).`);
+  if (!validAppId(record.app)) throw refuse("record-invalid", "The recovery record does not name a valid app.");
+  if ((record.host ?? "github") !== "github") throw refuse("record-invalid", "The recovery record is for a host this app cannot use.");
+  if (!validRepo(record.repo)) throw refuse("record-invalid", "The recovery record has no valid repository.");
+  if (!validProject(record.project)) throw refuse("record-invalid", "The recovery record names a project folder this app cannot use.");
+  if (!validSecret(record.secret)) throw refuse("record-invalid", "The recovery record has no valid secret.");
+  if ((record.keyGeneration ?? 1) !== 1) throw refuse("record-invalid", "The recovery record uses a key version this app cannot read.");
   return record;
 }
 

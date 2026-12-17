@@ -12,7 +12,9 @@ Run it: `cd reference/go && go test ./...`
 | `format.go`, `names.go` | SPEC.md §2 to §5: key and key check (HKDF-SHA-256), `Seal` and `Open`, the five read outcomes. |
 | `github.go` | SPEC.md §6: the GitHub calls (verify, list with ETag, download by blob sha, write own file). |
 | `device.go` | The round (R1 to R14) and the status table of SPEC.md §12. Single goroutine; an app adds its own lock and timer. |
+| `record.go` | SPEC.md §7 and §8: `SyncLink`, `BuildRecoveryRecord`, `ParseRecoveryRecord` (R9, R10) and `JoinFromRecord` with its refusals. JSON only. |
 | `toy.go` | The toy app of `test-scenarios/README.md`: a set of strings, merged by union. |
+| `record_test.go` | The record and link: every refusal and its code, restoring, and links that round trip. |
 | `format_test.go` | Every positive and negative vector in `test-vectors/v2.json`. |
 | `scenarios_test.go` | The runner for `test-scenarios/rounds-v2.json`, with its own fake of GitHub. |
 | `cmd/interop` | One run of a Go device, driven by `test/interop.test.mjs`, which checks the JavaScript package and this reference against one repository. See below. |
@@ -32,5 +34,6 @@ same refusal (R5). It needs Go 1.27; without it the tests are skipped (`REQUIRE_
 side carries the state as opaque bytes, because the two apps' data models differ and the format never looks inside.
 Run against the fake, not real GitHub.
 
-Not covered here: restarts of one long-lived process (separate runs are checked by the interop test), recovery records and links beyond reading one, and any
-user interface.
+Not covered here: restarts of one long-lived process (separate runs are checked by the interop test), the readable
+text form of a record that the JavaScript also accepts (it is an app's convenience, not in SPEC.md §8), the retrieval
+check and reminder (not part of the wire contract either), and any user interface.

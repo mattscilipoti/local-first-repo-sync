@@ -7,6 +7,7 @@ import (
 
 // The name rules of SPEC.md §2 and §3.
 var (
+	appIDRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 	secretRe   = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
 	snapshotRe = regexp.MustCompile(`^[0-9a-f]{16}\.bin$`)
 	repoRe     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)

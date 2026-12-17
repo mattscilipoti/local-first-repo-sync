@@ -157,3 +157,13 @@ test("a backup carries its metadata; bare states and an app's older header line 
   assert.deepEqual(unwrapBackup(older, { headers: ["OLDAPP1\n"] }), { meta: { app: "x" }, state: new Uint8Array([9]) });
   assert.throws(() => unwrapBackup(new TextEncoder().encode("local-first-backup/1\n{broken")), /damaged/);
 });
+
+test("a record with a known schema but an unknown format version is unsupported, not invalid (R9, SPEC.md §12)", () => {
+  const a = device(new FakeGitHub());
+  const good = buildRecoveryRecord(settings, { appId: APP });
+  assert.throws(() => a.sync.joinFromRecord({ ...good, format: { version: 3 } }), { code: "record-unsupported" });
+  assert.throws(() => a.sync.joinFromRecord({ ...good, schema: "local-first-recovery/3" }), { code: "record-unsupported" });
+  // A record we know but that is wrong or contradicts itself (R10) is invalid.
+  assert.throws(() => a.sync.joinFromRecord({ ...good, format: { ...good.format, kdf: "PBKDF2-SHA256" } }), { code: "record-invalid" });
+  assert.throws(() => a.sync.joinFromRecord({ ...good, repo: "nonsense" }), { code: "record-invalid" });
+});

@@ -47,6 +47,11 @@ type request struct {
 	StateHex string `json:"stateHex"`
 	// Edited says the app changed its state since its last run, so a returning device must publish it again.
 	Edited bool `json:"edited"`
+	// Record is a recovery record (JSON text) to restore from instead of a link.
+	Record string `json:"record"`
+	// CheckRecord, when set, only parses that record for a device of AppID and answers with the result's code:
+	// nothing is connected and no host is called.
+	CheckRecord string `json:"checkRecord"`
 	// Rounds is how many extra rounds to run after connecting.
 	Rounds int `json:"rounds"`
 }
@@ -56,6 +61,9 @@ type answer struct {
 	Status      status   `json:"status"`
 	ReceivedHex []string `json:"receivedHex"`
 	Secret      string   `json:"secret"`
+	// Link and Record are what this device would give another device or the user (SPEC.md §7, §8).
+	Link   string `json:"link"`
+	Record string `json:"record"`
 }
 
 type status struct {
@@ -81,6 +89,19 @@ func main() {
 	app := &bytesApp{state: state}
 	d := reposync.NewDevice(req.AppID, req.DeviceID, app, &http.Client{Timeout: 10 * time.Second})
 	d.BaseURL = req.BaseURL
+	if req.CheckRecord != "" {
+		out := answer{Result: "ok"}
+		if err := d.JoinFromRecord([]byte(req.CheckRecord), false); err != nil {
+			out.Result = errorCode(err)
+		}
+		write(out)
+		return
+	}
+	if req.Record != "" {
+		if err := d.JoinFromRecord([]byte(req.Record), false); err != nil {
+			fail(err)
+		}
+	}
 	if req.Secret != "" {
 		link := "#repo=" + req.Repo + "&secret=" + req.Secret
 		if req.Project != "" {
@@ -92,10 +113,7 @@ func main() {
 	}
 	out := answer{Result: "ok"}
 	if err := d.Connect(req.Repo, req.Token); err != nil {
-		out.Result = "error"
-		if e, ok := err.(*reposync.Error); ok {
-			out.Result = e.Code
-		}
+		out.Result = errorCode(err)
 	}
 	// Connect forgets earlier changes (it starts afresh), so the app's change is announced after it, as a
 	// real app's edits come after it has connected.
@@ -113,7 +131,20 @@ func main() {
 	}
 	if st := d.Settings(); st != nil {
 		out.Secret = st.Secret
+		out.Link = d.SyncLink("https://example.org/app")
+		out.Record = string(d.BuildRecoveryRecord("https://example.org/app", time.Now()).JSON())
 	}
+	write(out)
+}
+
+func errorCode(err error) string {
+	if e, ok := err.(*reposync.Error); ok {
+		return e.Code
+	}
+	return "error"
+}
+
+func write(out answer) {
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		fail(err)
 	}
