@@ -685,7 +685,7 @@ export class RepoSync {
     }
     if (this.#newer.size) return say("needs-app-update", "newer-file");
     if (this.#unreadable.size) {
-      const of = (outcome) => [...this.#unreadable].filter(([, o]) => o === outcome).map(([name]) => name);
+      const of = (outcome) => [...this.#unreadable].filter(([, o]) => o === outcome).map(([name]) => name).sort();
       const wrongKey = of("wrong-key");
       if (wrongKey.length) {
         const names = { names: wrongKey.slice(0, 3) };
@@ -702,7 +702,7 @@ export class RepoSync {
       if (damaged.length) return say("error", "damaged-file", {}, { names: damaged.slice(0, 3) });
       return say("error", "malformed-file", {}, { names: of("malformed").slice(0, 3) });
     }
-    if (this.#rollbacks.size) return say("rollback", "rollback", {}, { names: [...this.#rollbacks].slice(0, 3) });
+    if (this.#rollbacks.size) return say("rollback", "rollback", {}, { names: [...this.#rollbacks].sort().slice(0, 3) });
     if (this.#busy || !this.lastSuccess) return say("syncing", "syncing");
     return say("ok", "ok");
   }

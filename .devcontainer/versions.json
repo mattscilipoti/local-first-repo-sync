@@ -1,5 +1,6 @@
 {
   "node": "26",
+  "go": "1.27.5",
   "actionlint": "1.7.12",
   "shellcheck": "0.12.0"
 }

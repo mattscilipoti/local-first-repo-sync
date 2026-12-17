@@ -21,6 +21,9 @@
     "ghcr.io/devcontainers/features/node:2": {
       "version": "26"
     },
+    "ghcr.io/devcontainers/features/go:1": {
+      "version": "1.27.5"
+    },
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "remoteUser": "vscode",
