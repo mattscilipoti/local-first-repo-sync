@@ -654,7 +654,14 @@ export class RepoSync {
    */
   status() {
     const settings = this.settings;
-    const say = (state, code, extra = {}, details = {}) => ({ state, code, message: this.#text(code, details), ...extra });
+    // names: the files a file-related code is about (up to 3), so an app can show them in its own words.
+    const say = (state, code, extra = {}, details = {}) => ({
+      state,
+      code,
+      message: this.#text(code, details),
+      ...extra,
+      ...(details.names ? { names: details.names } : {}),
+    });
     if (!settings) return { state: "not-set-up", code: "not-set-up", message: "" };
     if (!settings.token) return say("needs-token", "needs-token");
     if (this.#error)

@@ -1,0 +1,1532 @@
+{
+ "format": "local-first-repo-sync round scenarios, version 2",
+ "note": "Hand-written. Contains no encrypted bytes: each runner seals the files with its own implementation of SPEC.md §5, so a scenario also exercises that code. See README.md in this folder for the meaning of every field.",
+ "appId": "scn-app",
+ "project": "scn-app",
+ "repo": "me/sync-data",
+ "secrets": {
+  "S1": "AAECAwQFBgcICQoLDA0ODw",
+  "S2": "AAECAwQFBgcICQoLDA0ODg",
+  "S3": "AAECAwQFBgcICQoLDA0OBg"
+ },
+ "devices": {
+  "A": "aaaaaaaaaaaaaaaa",
+  "B": "bbbbbbbbbbbbbbbb",
+  "C": "cccccccccccccccc"
+ },
+ "scenarios": [
+  {
+   "name": "first-device-creates-the-secret",
+   "covers": [
+    "R6",
+    "R11",
+    "R8",
+    "§9.8"
+   ],
+   "why": "A first device in a repository with no commits makes its own secret only because the user chose to connect, writes counter 1, and then writes nothing while idle.",
+   "repo": {
+    "files": [],
+    "noCommits": true
+   },
+   "device": {
+    "secret": null,
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "hasSecret": true,
+      "puts": 1,
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "blobGets": 0,
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "second-device-merges-and-idles",
+   "covers": [
+    "§9.2",
+    "§9.3",
+    "R8"
+   ],
+   "why": "A device reads another's file, merges it and publishes its own. It downloads only files whose sha changed, and a merge from the repository does not cause a write.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "blobGets": 1,
+      "puts": 1,
+      "items": [
+       "a1",
+       "b1"
+      ],
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1",
+        "b1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "putFile": {
+      "device": "B",
+      "secret": "S1",
+      "counter": 2,
+      "items": [
+       "b1",
+       "b2"
+      ]
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "blobGets": 1,
+      "puts": 0,
+      "items": [
+       "a1",
+       "b1",
+       "b2"
+      ],
+      "ownFile": "unchanged",
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 1,
+      "ownFile": {
+       "counter": 2,
+       "items": [
+        "a1",
+        "a2",
+        "b1",
+        "b2"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "blobGets": 0,
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "stale-sha-is-retried-once",
+   "covers": [
+    "§9.4",
+    "R4"
+   ],
+   "why": "When the host says the file changed under the device (409), the device lists and merges again and retries once.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "host",
+     "failPut": {
+      "status": 409,
+      "times": 1
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 2,
+      "ownFile": {
+       "counter": 2,
+       "items": [
+        "a1",
+        "a2",
+        "b1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "second-stale-sha-ends-the-round",
+   "covers": [
+    "§9.4",
+    "R4"
+   ],
+   "why": "If the retry also fails, the device gives up until the next round, keeps its local change and does not retry in a loop.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "host",
+     "failPut": {
+      "status": 409,
+      "times": 2
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 2,
+      "items": [
+       "a1",
+       "a2",
+       "b1"
+      ],
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1",
+        "b1"
+       ]
+      },
+      "status": {
+       "state": "error",
+       "code": "conflict"
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 1,
+      "ownFile": {
+       "counter": 2,
+       "items": [
+        "a1",
+        "a2",
+        "b1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "doubtful-key-does-not-write-first",
+   "covers": [
+    "§9.12",
+    "R13"
+   ],
+   "why": "A device with a given secret, no file of its own, that has read no file and finds one that fails its key check, writes nothing. It writes once another device's file reads.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "absent",
+      "status": {
+       "state": "error",
+       "code": "this-device-key",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "ownFile": "absent",
+      "status": {
+       "state": "error",
+       "code": "this-device-key",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    },
+    {
+     "op": "host",
+     "putFile": {
+      "device": "C",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "c1"
+      ]
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 1,
+      "items": [
+       "a1",
+       "c1"
+      ],
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1",
+        "c1"
+       ]
+      },
+      "status": {
+       "state": "error",
+       "code": "other-device-key",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "own-file-under-an-old-key",
+   "covers": [
+    "R3",
+    "§9.5"
+   ],
+   "why": "This device's own file fails the key check, but another device's file reads: the key is right and the file is stale. Nothing is written until the user chooses to replace it.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "x"
+      ]
+     },
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-old-key",
+       "canReplace": true
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-old-key",
+       "canReplace": true
+      }
+     }
+    },
+    {
+     "op": "replace-own-file",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "ownFile": {
+       "items": [
+        "a1",
+        "b1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "own-file-under-an-old-key-nobody-else-to-check",
+   "covers": [
+    "R3"
+   ],
+   "why": "Own file fails the key check and no other device has published, so the key cannot be checked. Held until the user chooses.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "x"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-unchecked",
+       "canReplace": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "own-and-others-files-all-fail-the-key",
+   "covers": [
+    "R3",
+    "§9.5"
+   ],
+   "why": "Every file in the repository fails this device's key check, its own included: the device's key is the wrong one. It may not replace anything.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "x"
+      ]
+     },
+     {
+      "device": "B",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "key-mismatch",
+       "canReplace": false
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "own-file-damaged-is-held-until-replaced",
+   "covers": [
+    "R3",
+    "§9.5"
+   ],
+   "why": "A damaged own file is never overwritten by a round, only by the user's explicit choice.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "x"
+      ],
+      "tamper": "flip-ciphertext-bit"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-damaged",
+       "canReplace": true
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-damaged",
+       "canReplace": true
+      }
+     }
+    },
+    {
+     "op": "replace-own-file",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "ownFile": {
+       "items": [
+        "a1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "own-file-malformed-is-held",
+   "covers": [
+    "R3",
+    "§9.5"
+   ],
+   "why": "An own file that is not a version 2 file (here version 1) is left alone until the user chooses.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "x"
+      ],
+      "tamper": "version-1"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-malformed",
+       "canReplace": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "own-file-newer-is-never-overwritten",
+   "covers": [
+    "R3",
+    "§9.6"
+   ],
+   "why": "An own file from a newer format version is never overwritten, not even by choice: the user updates the app.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "x"
+      ],
+      "tamper": "version-3"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "needs-app-update",
+       "code": "own-file-newer"
+      }
+     }
+    },
+    {
+     "op": "replace-own-file",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "needs-app-update",
+       "code": "own-file-newer"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "other-file-newer-is-reported-and-kept",
+   "covers": [
+    "R3",
+    "§9.6"
+   ],
+   "why": "Another device's newer-version file is reported and left alone; this device still publishes its own.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ],
+      "tamper": "version-3"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1"
+       ]
+      },
+      "status": {
+       "state": "needs-app-update",
+       "code": "newer-file"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "other-file-damaged-is-reported-and-kept",
+   "covers": [
+    "R3",
+    "§9.5"
+   ],
+   "why": "A damaged file from another device is reported and kept; it is not merged, not deleted and not overwritten.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ],
+      "tamper": "flip-ciphertext-bit"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "items": [
+       "a1"
+      ],
+      "status": {
+       "state": "error",
+       "code": "damaged-file",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "other-file-malformed-is-reported-and-kept",
+   "covers": [
+    "R3",
+    "§9.5"
+   ],
+   "why": "A file that is not a version 2 file is reported as malformed and left alone.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ],
+      "tamper": "version-1"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "items": [
+       "a1"
+      ],
+      "status": {
+       "state": "error",
+       "code": "malformed-file",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "an-unusable-file-is-not-downloaded-again",
+   "covers": [
+    "§6 Unusable files"
+   ],
+   "why": "A file found damaged is remembered by its sha: later rounds do not download it again.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ],
+      "tamper": "flip-ciphertext-bit"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "blobGets": 1,
+      "puts": 1
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "blobGets": 0,
+      "puts": 0,
+      "status": {
+       "state": "error",
+       "code": "damaged-file",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "wrong-key-with-readable-own-file-says-keys-differ",
+   "covers": [
+    "§9.5"
+   ],
+   "why": "This device's own file reads, another's fails the key check, and no other reads: one of the two keys is wrong and the device cannot say which.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "a1"
+      ]
+     },
+     {
+      "device": "B",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "status": {
+       "state": "error",
+       "code": "keys-differ",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "wrong-key-with-another-readable-file-blames-the-odd-one",
+   "covers": [
+    "§9.5"
+   ],
+   "why": "Own file reads and another device's file reads, but a third fails: that third device is the likely wrong one.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "a1"
+      ]
+     },
+     {
+      "device": "B",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     },
+     {
+      "device": "C",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "c1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "items": [
+       "a1",
+       "c1"
+      ],
+      "status": {
+       "state": "error",
+       "code": "other-device-key",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a-lower-counter-is-a-rollback-an-equal-one-is-not",
+   "covers": [
+    "§9.11",
+    "R12"
+   ],
+   "why": "A device whose counter goes back is reported, and the remembered highest value is not lowered. The same counter again is not a rollback.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 5,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "putFile": {
+      "device": "B",
+      "secret": "S1",
+      "counter": 3,
+      "items": [
+       "b1"
+      ]
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "status": {
+       "state": "rollback",
+       "code": "rollback",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    },
+    {
+     "op": "host",
+     "putFile": {
+      "device": "B",
+      "secret": "S1",
+      "counter": 4,
+      "items": [
+       "b1"
+      ]
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "status": {
+       "state": "rollback",
+       "code": "rollback",
+       "names": [
+        "bbbbbbbbbbbbbbbb.bin"
+       ]
+      }
+     }
+    },
+    {
+     "op": "host",
+     "putFile": {
+      "device": "B",
+      "secret": "S1",
+      "counter": 5,
+      "items": [
+       "b1",
+       "b2"
+      ]
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "items": [
+       "a1",
+       "b1",
+       "b2"
+      ],
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a-write-continues-from-the-counter-in-the-own-file",
+   "covers": [
+    "§9.11",
+    "R11"
+   ],
+   "why": "A device with no memory reads the counter in its own file before writing, so it never goes backwards. Its own file's state is merged on the way.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 7,
+      "items": [
+       "x"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": []
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "items": [
+       "x"
+      ],
+      "ownFile": "unchanged",
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a1"
+     ]
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 1,
+      "ownFile": {
+       "counter": 8,
+       "items": [
+        "a1",
+        "x"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-secret-and-data-in-the-repository",
+   "covers": [
+    "§9.8",
+    "R5"
+   ],
+   "why": "A device with no secret may not make one when the repository already holds snapshots it could not read.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": null,
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "repo-has-data",
+      "hasSecret": false,
+      "puts": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "a-file-appears-before-the-first-write-of-a-new-secret",
+   "covers": [
+    "§9.8",
+    "R6",
+    "R7"
+   ],
+   "why": "A device that made its secret lists again right before its first write and stops if another device has published. The device lists three times: the check before it makes a secret, the pull of its round, and this re-list.",
+   "repo": {
+    "files": []
+   },
+   "device": {
+    "secret": null,
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "host",
+     "onListing": {
+      "nth": 2,
+      "putFile": {
+       "device": "B",
+       "secret": "S2",
+       "counter": 1,
+       "items": [
+        "b1"
+       ]
+      }
+     }
+    },
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "hasSecret": true,
+      "puts": 0,
+      "ownFile": "absent",
+      "status": {
+       "state": "error",
+       "code": "repo-has-data"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "projects-in-one-repository-stay-apart",
+   "covers": [
+    "§9.7",
+    "R1"
+   ],
+   "why": "Another app's project in the same repository is neither read nor touched.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     },
+     {
+      "device": "C",
+      "secret": "S2",
+      "counter": 1,
+      "items": [
+       "c1"
+      ],
+      "dir": "other-app/devices"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "blobGets": 1,
+      "puts": 1,
+      "items": [
+       "a1",
+       "b1"
+      ],
+      "requestsOutsideProject": 0,
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "offline-token-and-rate-limit-are-told-apart",
+   "covers": [
+    "§9.9"
+   ],
+   "why": "Failures are reported distinctly, local data is never lost, and the device recovers and publishes on its own.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "host",
+     "offline": true
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "items": [
+       "a1",
+       "a2",
+       "b1"
+      ],
+      "status": {
+       "state": "offline",
+       "code": "network"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "offline": false,
+     "tokenRejected": true
+    },
+    {
+     "op": "round",
+     "expect": {
+      "items": [
+       "a1",
+       "a2",
+       "b1"
+      ],
+      "status": {
+       "state": "error",
+       "code": "token-rejected"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "tokenRejected": false,
+     "rateLimited": true
+    },
+    {
+     "op": "round",
+     "expect": {
+      "items": [
+       "a1",
+       "a2",
+       "b1"
+      ],
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "rateLimited": false
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 1,
+      "ownFile": {
+       "counter": 2,
+       "items": [
+        "a1",
+        "a2",
+        "b1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a-token-that-cannot-write-is-refused",
+   "covers": [
+    "§6 Verify"
+   ],
+   "why": "The repository answers, but the token has no push permission.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ],
+    "push": false
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "read-only-token",
+      "puts": 0
+     }
+    }
+   ]
+  }
+ ]
+}
