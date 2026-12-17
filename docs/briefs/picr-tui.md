@@ -155,10 +155,10 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 - **Break it on purpose.** The scenarios once missed that removing the R3 guard (never overwrite an unreadable own
   file) still passed; that was fixed by giving the device a local edit in those scenarios. For each rule you rely on,
   remove its line in the copy and check that some scenario fails. A rule no test notices is a rule nobody checks.
-- **A cross-language test, once both exist:** a file written by the Go code is read by the JavaScript package, and
-  the other way round. Do this by hand first (a throwaway repository, the TUI and picr-web), then, if it is worth
-  it, as a script. It is the only check that the two implementations agree beyond the vectors and the scenarios
-  (they were written from the same spec and, for the round, with the JavaScript at hand).
+- **A cross-language test:** this repository already checks the JavaScript package against the Go reference through
+  one fake repository (`test/interop.test.mjs`, `reference/go/cmd/interop`). The TUI's copy should run the same kind of
+  check against picr-web once both use the picr schema: adapt `cmd/interop` to carry picr's real state, and do it by
+  hand first against a throwaway private repository on real GitHub, since only that checks the real host.
 - The adapter: idempotent merge, order does not matter, later stamp wins, tombstone survives, unknown schema
   refused.
 
@@ -188,6 +188,6 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
   the spec, the vectors and the scenarios are enough to implement the round in Go; it does not show that the prose
   alone would have been. If a step turns out to be underspecified, that is a finding for the owner, not something
   to work around.
-- The reference has only been run against a fake GitHub. It has not been run against real GitHub, and nothing has
-  yet read a file written by the Go code in JavaScript, or the other way round.
+- The reference has only been run against a fake GitHub, not real GitHub. It has been checked against the JavaScript
+  through that fake (a file one writes, the other reads), with opaque state, not picr's real data.
 - Restarts, persistence and concurrency are not exercised by anything in this repository.

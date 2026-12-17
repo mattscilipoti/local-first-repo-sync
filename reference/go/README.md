@@ -15,11 +15,22 @@ Run it: `cd reference/go && go test ./...`
 | `toy.go` | The toy app of `test-scenarios/README.md`: a set of strings, merged by union. |
 | `format_test.go` | Every positive and negative vector in `test-vectors/v2.json`. |
 | `scenarios_test.go` | The runner for `test-scenarios/rounds-v2.json`, with its own fake of GitHub. |
+| `cmd/interop` | One run of a Go device, driven by `test/interop.test.mjs`, which checks the JavaScript package and this reference against one repository. See below. |
 
 An app supplies its own `App` (encode its whole state, merge another's) and calls `MarkChanged` after its own
 edits and never after a merge (R8). A Go app should keep `deviceId`, the secret, the token and the highest counters
 somewhere durable; this reference keeps them in memory, because where they live is the app's choice
 (see `docs/briefs/picr-tui.md`).
 
-Not covered here: restarts (the scenarios do not either), recovery records and links beyond reading one, and any
+## Checking against the JavaScript
+
+`node --test test/interop.test.mjs` serves the JavaScript fake GitHub over HTTP (`test/serve-fake.mjs`), runs a
+JavaScript device in-process and a Go device (`cmd/interop`, built on the fly) against it, and checks that a file
+one writes the other reads, that the Go device keeps counting from its own file across separate runs (R11), that
+neither writes on an idle round (R8), and that both give the same status code and file names (SPEC.md §12) and the
+same refusal (R5). It needs Go 1.27; without it the tests are skipped (`REQUIRE_GO=1` makes that a failure). The Go
+side carries the state as opaque bytes, because the two apps' data models differ and the format never looks inside.
+Run against the fake, not real GitHub.
+
+Not covered here: restarts of one long-lived process (separate runs are checked by the interop test), recovery records and links beyond reading one, and any
 user interface.
