@@ -21,6 +21,10 @@ Run it: `cd reference/go && go test ./...`
 | `scenarios_test.go` | The runner for `test-scenarios/rounds-v2.json`, with its own fake of GitHub. |
 | `cmd/interop` | One run of a Go device, driven by `test/interop.test.mjs`, which checks the JavaScript package and this reference against one repository. See below. |
 
+A `Merge` that cannot read a state because it comes from a newer version of the app returns `ErrStateFromNewerApp`,
+having changed nothing: the file is then skipped and reported as `newer-file` (or `own-file-newer`), and the other files
+and this device's own writes carry on (SPEC.md §5). Any other error fails the round.
+
 An app supplies its own `App` (encode its whole state, merge another's) and calls `MarkChanged` after its own
 edits and never after a merge (R8). `OpenDevice(appID, app, client, storage)` keeps the device id, the secret, the
 token and the highest counters in a `Storage`, and restores them at the next start; `NewDevice` keeps nothing. The

@@ -11,7 +11,9 @@ it does change what every implementation must do: ask the owner first.)
 
 ## The toy app
 
-A device's state is a **set of strings**, merged by union. A runner encodes it however its implementation likes
+A device's state is a **set of strings**, merged by union. One item is special: **a state that contains `@newer` is one
+this app version cannot read** (as if a newer version of the app had written it), so the app declines to merge it, writing nothing
+(`StateFromNewerAppError` in JavaScript, `ErrStateFromNewerApp` in Go). A runner encodes it however its implementation likes
 (the state is opaque to the format); JavaScript uses a Yjs map, Go can use sorted JSON. `edit` adds strings.
 
 ## Fields

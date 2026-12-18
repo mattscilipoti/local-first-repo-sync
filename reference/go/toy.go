@@ -39,6 +39,13 @@ func (t *ToySet) Merge(state []byte) error {
 	if err := json.Unmarshal(state, &other); err != nil {
 		return err
 	}
+	// The toy app's one rule about versions (test-scenarios/README.md): a state containing "@newer" is one this
+	// version cannot read. Decline it before changing anything.
+	for _, i := range other {
+		if i == "@newer" {
+			return ErrStateFromNewerApp
+		}
+	}
 	for _, i := range other {
 		t.items[i] = true
 	}

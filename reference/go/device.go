@@ -3,6 +3,7 @@ package reposync
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,14 @@ import (
 	"sort"
 	"strings"
 )
+
+// ErrStateFromNewerApp is what an App's Merge returns for a state it cannot read because it comes from a newer
+// version of the app (a schema it does not know yet). Merge must have changed nothing. The device then treats the
+// file like one of a newer format version: reports "update the app", skips it without merging, never overwrites it
+// if it is its own, and carries on with the other files and with its own writes (SPEC.md §5). Any other error from
+// Merge fails the round and holds back every later file until it stops happening. Wrap it with %w if you like:
+// the check is errors.Is.
+var ErrStateFromNewerApp = errors.New("the state comes from a newer version of the app")
 
 // App is the part that belongs to the app: its whole state as bytes, and how to merge another device's state
 // into it. The merge must be idempotent, commutative and associative (SPEC.md §1). The format never looks
@@ -304,6 +313,13 @@ func (d *Device) pull() error {
 		}
 		// Merging even a rolled-back state is harmless: the merge is idempotent (§1).
 		if err := d.App.Merge(state); err != nil {
+			if errors.Is(err, ErrStateFromNewerApp) {
+				// Handled like a file of a newer format version: skipped, remembered by sha, never overwritten
+				// if ours (R3). The app update that can read it restarts the device, which forgets the skip.
+				d.newer[f.Name] = true
+				d.skip[f.Name] = skipped{f.SHA, string(Newer)}
+				continue
+			}
 			return &Error{Code: "unexpected", Detail: err.Error()}
 		}
 		d.known[f.Name] = f.SHA

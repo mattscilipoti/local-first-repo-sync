@@ -177,6 +177,26 @@ explicit user choice that says what will be lost (**R3**). This is the rule that
 the app this format came from from destroying data. Version 1 is treated as `malformed` because this format has
 no earlier version: an app that finds such files (for example from its own pre-v2 code) leaves them alone.
 
+### State from a newer version of the app
+
+The format does not look inside the state, but the app does, and during an upgrade the devices run different
+versions of it: a device with the newer version writes a state that an older one cannot read. When an app finds
+that a file's state comes from a newer version of the app than its own, it SHOULD say so to the sync, having
+changed nothing (JavaScript: `merge` throws `StateFromNewerAppError`; the Go reference: `Merge` returns
+`ErrStateFromNewerApp`). The device then handles the file as `newer`: it reports "update the app" (§12, row 10, or
+row 4 for its own file), does not merge it, remembers it by its `sha` so it is not downloaded again, **never
+overwrites it if it is its own (R3)**, and carries on with the other files and with its own writes.
+
+An implementation that instead fails the whole round on such a file stops every older device from merging
+anything and from publishing its own edits until it is updated, which is what a mixed-version fleet looks like
+for as long as one device is not updated.
+
+**Changing the schema.** An app SHOULD change its state's schema in two releases: first one that *reads* the new
+schema and still *writes* the old one, then, once the devices that matter run it, one that writes the new one.
+That is the path. The handling above is the backup for the device that was missed; it is not a reason to skip the
+planning, because an older device that cannot read a file is out of sync until it is updated. Changes that only
+add fields, which a reader ignores, need no new schema identifier.
+
 ## 6. Transport: GitHub (the first host)
 
 The format above is host-independent. A *transport* maps list, read and write-own-file onto one host's API. GitHub is
@@ -287,7 +307,7 @@ The first app's working defaults, which a new app can copy:
 
 ## 9. What an implementation must test (the acceptance list)
 
-The round rules (items 2 to 13) also have shared scenarios in [`test-scenarios/rounds-v2.json`](test-scenarios/rounds-v2.json),
+The round rules (items 2 to 14) also have shared scenarios in [`test-scenarios/rounds-v2.json`](test-scenarios/rounds-v2.json),
 which an implementation in any language runs with its own runner (see that folder's README).
 
 Each item names the rules it tests.
@@ -311,6 +331,9 @@ Each item names the rules it tests.
 12. A device that joined with a wrong secret, in a repository whose files all fail its key check, writes nothing
     and reports that its key probably differs; with the right secret it writes on its first round (R13).
 13. Two writes of the same state under the same key have different IVs, from the platform's generator by default (R14).
+14. A file whose state the app declines as coming from a newer version of the app is handled like a `newer` file:
+    reported, skipped without merging, never overwritten if it is this device's own, and it holds back neither the
+    other files nor this device's own writes (§5, R3).
 
 ## 10. Threat model
 
@@ -405,6 +428,7 @@ can hold at once.
 | 17 | A round is running, or none has succeeded yet. | `syncing` | `syncing` |
 | 18 | Otherwise. | `ok` | `ok` |
 
+`newer` in rows 4 and 10 also covers a state the app declined as coming from a newer version of the app (§5).
 Rows 5 to 9 also say whether the user may choose to replace this device's file (`canReplace`): true for 5, 6, 8
 and 9, false for 7 (R3). Row 4 never allows it. Rows 11 to 15 carry the names of up to 3 files, sorted. `ok` means
 this device's last round worked, not that every device agrees.

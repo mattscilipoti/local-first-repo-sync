@@ -91,14 +91,27 @@ stamp wins, and a deleted row stays as a tombstone. Three rules for the function
 
 - **`subscribe` is called for the app's own edits, never after a merge** (R8). A merge that announced itself would
   be published back, and devices would write at each other for ever.
-- **`merge` throws for state it cannot use** (for example a schema it does not know) and must write nothing in
-  that case. The round then reports `unexpected`, and the same file is tried again on the next round, so an app
-  update that learns the schema fixes it. Until then **no later file in that round is merged either**: one file
-  the app cannot read holds the others back. Start your state with your own schema identifier (SPEC.md §5), and
-  change it only together with a new app version.
+- **`merge` throws `StateFromNewerAppError` for a state from a newer version of the app**, having written nothing.
+  The file is then handled like one from a newer format version: reported as `needs-app-update` (`newer-file`, or
+  `own-file-newer` for this device's own file), skipped, never overwritten if it is the device's own, and it holds
+  back neither the other files nor this device's own writes. Any other error from `merge` fails the round
+  (`unexpected`), is tried again next round, and until it stops **no later file in that round is merged and this
+  device does not publish**.
 - **`encode` resolves to a `Uint8Array`.** Anything else is reported and nothing is written.
 
 `Y` and `doc` are the shorthand for `state: yjsState({ Y, doc })`, which is exported.
+
+### Changing your state's schema
+
+Start your state with your own schema identifier (SPEC.md §5) and change it in **two releases**:
+
+1. A release that *reads* the new schema and still *writes* the old one.
+2. Once the devices that matter run release 1, a release that writes the new one.
+
+Devices are never all updated at once (a phone can be offline for weeks), so a device left on the old version meets
+files it cannot read. `StateFromNewerAppError` is the backup for that device: it keeps working with what it can
+read and shows "update the app". It is not a way to skip the two releases, because that device is out of sync
+until it is updated. Adding fields that a reader ignores needs no new schema identifier.
 
 ## Where the design lives
 
