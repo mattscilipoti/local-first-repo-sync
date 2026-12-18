@@ -60,6 +60,7 @@ for (const scenario of spec.scenarios) {
     // One interceptor sees every request: it counts them and applies the host's scripted misbehaviour.
     let calls = [];
     let failPut = null;
+    let failGet = null;
     let onListing = null;
     let listings = 0;
     d.interceptFetch(async (url, init, realFetch) => {
@@ -68,6 +69,10 @@ for (const scenario of spec.scenarios) {
       if (method === "PUT" && failPut?.times > 0) {
         failPut.times--;
         return new Response(JSON.stringify({ message: "stale" }), { status: failPut.status });
+      }
+      if (method === "GET" && /\/git\/blobs\/[0-9a-f]{40}$/.test(new URL(url).pathname) && failGet?.times > 0) {
+        failGet.times--;
+        return new Response(JSON.stringify({ message: "server error" }), { status: failGet.status });
       }
       const response = await realFetch(url, init);
       if (method === "GET" && /\/contents\/[^?]*\/devices$/.test(new URL(url).pathname) && onListing && ++listings === onListing.nth) {
@@ -103,6 +108,7 @@ for (const scenario of spec.scenarios) {
       else if (step.op === "host") {
         if (step.putFile) await sealFile(step.putFile, github);
         if (step.failPut) failPut = { ...step.failPut };
+        if (step.failGet) failGet = { ...step.failGet };
         if (step.onListing) onListing = step.onListing;
         if ("offline" in step) github.offline = step.offline;
         if ("rateLimited" in step) github.rateLimited = step.rateLimited;

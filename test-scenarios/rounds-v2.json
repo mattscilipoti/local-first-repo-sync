@@ -1593,6 +1593,77 @@
      }
     }
    ]
+  },
+  {
+   "name": "a-failed-download-is-tried-again-next-round",
+   "covers": [
+    "§9.2",
+    "§6"
+   ],
+   "why": "A download that fails must not be remembered as done. The listing has not changed, so a device that kept the listing's ETag after a failed download would get 'unchanged' on every later round and never merge the file until some other device wrote.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "host",
+     "failGet": {
+      "status": 500,
+      "times": 1
+     }
+    },
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "blobGets": 1,
+      "items": [
+       "a1"
+      ],
+      "status": {
+       "state": "error",
+       "code": "host-error"
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "blobGets": 1,
+      "items": [
+       "a1",
+       "b1"
+      ],
+      "puts": 1,
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1",
+        "b1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
   }
  ]
 }

@@ -421,7 +421,9 @@ export class RepoSync {
     const transport = this.#transport();
     const listing = await transport.list(this.dir, { etag: this.#etag });
     if (listing.unchanged) return false;
-    this.#etag = listing.etag; // null when nothing is published yet
+    // The ETag is kept only once every file has been downloaded and merged (after the loop below). Stored here, a
+    // failed download would leave it behind, the next listing would answer "unchanged", and the file would not be
+    // tried again until some other device wrote.
     const files = snapshotsOf(listing.files);
     const own = files.find((file) => file.name === ownName);
     this.#ownSha = own?.sha || null;
@@ -465,6 +467,7 @@ export class RepoSync {
       this.#known.set(file.name, file.sha);
       changed = true;
     }
+    this.#etag = listing.etag; // null when nothing is published yet
     // We never overwrite our own file silently: if we cannot read it, it may hold data nothing else
     // has (R3). Publishing is held back until the user confirms with replaceOwnFile().
     if (this.#replaceOwn && this.#unreadable.delete(ownName)) this.#dirty = true;
