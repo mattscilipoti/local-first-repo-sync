@@ -234,7 +234,9 @@ func (d *Device) pull() error {
 	if unchanged {
 		return nil
 	}
-	d.etag = etag
+	// The ETag is kept only once every file has been downloaded and merged (end of this function). Stored earlier,
+	// a failed download would leave it behind, the next listing would answer "unchanged", and the file would not
+	// be tried again until some other device wrote.
 	var snapshots []RemoteFile
 	for _, f := range files {
 		if isSnapshot(f.Name) {
@@ -306,6 +308,7 @@ func (d *Device) pull() error {
 		}
 		d.known[f.Name] = f.SHA
 	}
+	d.etag = etag
 	// We never overwrite our own file silently: it may hold data nothing else has (R3).
 	if d.replaceOwn {
 		if _, ok := d.unreadable[d.ownName()]; ok {

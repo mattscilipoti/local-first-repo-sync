@@ -39,7 +39,7 @@ A scenario has `name`, `covers` (the rules and §9 items it tests), `why`, then:
 | `round` | One round: list, download and merge, write if needed. |
 | `edit` | `add`: strings are added to the device's local state. |
 | `replace-own-file` | The user chooses to replace this device's unreadable file (R3), after which a round runs. |
-| `host` | The host or another device acts. Any of: `putFile` (a file, as above, is written or replaced), `failPut: { status, times }` (the next `times` writes of any file are answered with `status`), `offline`, `tokenRejected`, `rateLimited` (true or false, until changed), `onListing: { nth, putFile }` (after the `nth` listing of the devices directory in the next step, the file appears). |
+| `host` | The host or another device acts. Any of: `putFile` (a file, as above, is written or replaced), `failPut: { status, times }` (the next `times` writes of any file are answered with `status`), `failGet: { status, times }` (the next `times` blob downloads are answered with `status`), `offline`, `tokenRejected`, `rateLimited` (true or false, until changed), `onListing: { nth, putFile }` (after the `nth` listing of the devices directory in the next step, the file appears). |
 
 ## What a runner checks
 

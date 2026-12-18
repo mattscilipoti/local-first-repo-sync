@@ -55,6 +55,7 @@ type step struct {
 	Add           []string                     `json:"add"`
 	PutFile       *scenarioFile                `json:"putFile"`
 	FailPut       *struct{ Status, Times int } `json:"failPut"`
+	FailGet       *struct{ Status, Times int } `json:"failGet"`
 	Offline       *bool                        `json:"offline"`
 	TokenRejected *bool                        `json:"tokenRejected"`
 	RateLimited   *bool                        `json:"rateLimited"`
@@ -104,6 +105,7 @@ type fakeHost struct {
 	offline, rateLimited bool
 	token                string
 	failPut              struct{ status, times int }
+	failGet              struct{ status, times int } // answers the next blob downloads with status
 	onListing            func()
 	onListingNth         int // run onListing after this many listings of a devices directory
 	listings             int
@@ -168,6 +170,11 @@ func (h *fakeHost) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if blob := regexp.MustCompile("^" + regexp.QuoteMeta(root) + "/git/blobs/([0-9a-f]{40})$").FindStringSubmatch(path); blob != nil && r.Method == "GET" {
+		if h.failGet.times > 0 {
+			h.failGet.times--
+			jsonResponse(w, h.failGet.status, map[string]string{"message": "server error"})
+			return
+		}
 		for _, files := range h.dirs {
 			for _, b := range files {
 				if gitBlobSHA(b) == blob[1] {
@@ -389,6 +396,9 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 			}
 			if st.FailPut != nil {
 				host.failPut.status, host.failPut.times = st.FailPut.Status, st.FailPut.Times
+			}
+			if st.FailGet != nil {
+				host.failGet.status, host.failGet.times = st.FailGet.Status, st.FailGet.Times
 			}
 			if st.OnListing != nil {
 				host.onListingNth = st.OnListing.Nth
