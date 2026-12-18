@@ -1,9 +1,11 @@
 /**
- * RepoSync: syncs a Yjs document through a private GitHub repository (SPEC.md).
+ * RepoSync: syncs an app's state through a private GitHub repository (SPEC.md). The state is a Yjs document
+ * (`Y` and `doc`), or anything that can encode itself, merge another's encoding and say when the app changed it
+ * (`state`: { encode, merge, subscribe }; see yjsState in src/yjs-state.js).
  *
  * Each device owns one file, `<project>/devices/<deviceId>.bin`, holding the device's full state
  * encrypted in format v2 (src/format.js). A device only ever writes its own file (R1), so devices
- * never overwrite each other; each one reads the others' files and merges them with Yjs. Devices do
+ * never overwrite each other; each one reads the others' files and merges them into its own state. Devices do
  * not need to be open at the same time, and GitHub only ever sees ciphertext.
  *
  * Ported from Squirrel Tracks' GitHubSync (commit 3301357) and changed to format v2: HKDF key per
@@ -19,6 +21,7 @@ import * as format from "./format.js";
 import { RepoSyncError, textFor } from "./errors.js";
 import { devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "./names.js";
 import { parseRecoveryRecord } from "./recovery.js";
+import { yjsState } from "./yjs-state.js";
 import { GitHubTransport } from "./transports/github.js";
 
 export { RepoSyncError };
@@ -35,8 +38,7 @@ export class RepoSync {
   // come to depend on internal state. Tests check behaviour through the API and the fake repository.
   #defaultProject;
   #keys;
-  #Y;
-  #doc;
+  #state;
   #storage;
   #fetch;
   #randomBytes;
@@ -66,13 +68,14 @@ export class RepoSync {
   #pushTimer;
   #interval;
   #unsubscribeWake;
-  #onUpdate;
+  #unsubscribeState;
 
   constructor({
     appId,
     project,
     Y,
     doc,
+    state,
     storage,
     fetch,
     randomBytes,
@@ -97,8 +100,16 @@ export class RepoSync {
       deviceId: `${appId}:device-id`,
       highestCounters: `${appId}:highest-counters`,
     };
-    this.#Y = Y;
-    this.#doc = doc;
+    // The app's data, as three functions (see yjsState for the Yjs case). Give either `state`, or `Y` and `doc`.
+    if (state && (Y || doc)) throw new Error("RepoSync takes either `state`, or `Y` and `doc`, not both.");
+    if (!state) {
+      if (!Y || !doc) throw new Error("RepoSync needs `state`, or `Y` and `doc` (a Yjs document).");
+      state = yjsState({ Y, doc, repositoryOrigin });
+    }
+    for (const name of ["encode", "merge", "subscribe"]) {
+      if (typeof state[name] !== "function") throw new Error(`RepoSync: state.${name} must be a function.`);
+    }
+    this.#state = state;
     this.#storage = storage;
     this.#fetch = fetch || ((...args) => globalThis.fetch(...args));
     this.#randomBytes = randomBytes || ((count) => globalThis.crypto.getRandomValues(new Uint8Array(count)));
@@ -463,7 +474,7 @@ export class RepoSync {
         this.#rollbacks.delete(file.name);
       }
       // Merging even a rolled-back state is harmless: the merge is idempotent (SPEC.md §1).
-      this.#Y.applyUpdate(this.#doc, result.plaintext, this.#repositoryOrigin);
+      await this.#state.merge(result.plaintext);
       this.#known.set(file.name, file.sha);
       changed = true;
     }
@@ -524,6 +535,13 @@ export class RepoSync {
     return !this.ownFileProblem() && !this.#keyInDoubt();
   }
 
+  /** The app's whole state as bytes. A state that answers anything else is the app's bug, and says so. */
+  async #encodeState() {
+    const bytes = await this.#state.encode();
+    if (!(bytes instanceof Uint8Array)) throw new Error("state.encode() must resolve to a Uint8Array.");
+    return bytes;
+  }
+
   /** Publish this device's full state to its own file. */
   async #push() {
     const settings = this.settings;
@@ -541,7 +559,7 @@ export class RepoSync {
       const changesBefore = this.#changeCount;
       // R11: one more than the highest counter written or read from our own file (read in pull()).
       const counter = (this.#highestCounters()[deviceId] ?? 0) + 1;
-      const content = await this.#sealSnapshot(this.#Y.encodeStateAsUpdate(this.#doc), counter);
+      const content = await this.#sealSnapshot(await this.#encodeState(), counter);
       let written;
       try {
         written = await transport.write(this.dir, name, content, {
@@ -610,14 +628,14 @@ export class RepoSync {
   start() {
     if (!this.isConfigured() || this.#running) return null;
     this.#running = true;
-    this.#onUpdate = (_update, origin) => {
-      if (origin === this.#repositoryOrigin) return;
+    // The state says when the app changed it, and never after a merge from the repository (R8): a merge that
+    // announced itself would be published back, and two devices would write at each other for ever.
+    this.#unsubscribeState = this.#state.subscribe(() => {
       this.#changeCount++;
       this.#dirty = true;
       this.lastLocalChange = this.#now();
       this.#schedulePush();
-    };
-    this.#doc.on("update", this.#onUpdate);
+    });
     if (this.#backgroundSync) {
       const wake = () => {
         if (!this.#isHidden()) this.sync();
@@ -633,7 +651,8 @@ export class RepoSync {
   stop() {
     if (!this.#running) return;
     this.#running = false;
-    this.#doc.off("update", this.#onUpdate);
+    this.#unsubscribeState?.();
+    this.#unsubscribeState = null;
     clearTimeout(this.#pushTimer);
     clearInterval(this.#interval);
     this.#unsubscribeWake?.();
