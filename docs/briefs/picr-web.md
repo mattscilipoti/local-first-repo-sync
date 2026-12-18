@@ -41,9 +41,15 @@ one way. That is what picr-web's `js/db/repo.js` already does. `Y` and `doc` sti
 
 **Pin to the commit the owner names.** It is the one that merged the `state` option; the package's README
 ("An app that does not use Yjs") says what each function must do. If the names there differ from this brief, the
-README is right and this brief is wrong. One thing to plan for, from that README: a `merge` that throws (for a
-schema it does not know) stops that round's later files from being merged until the app can read the file, so
-change the schema identifier only together with an app version that reads both.
+README is right and this brief is wrong.
+
+**Changing the schema later: two releases.** Picr's devices are never all updated at once (a phone can be offline for
+weeks), so a schema change goes out as **(1)** a release that *reads* the new schema and still *writes* the old
+one, and only once the devices that matter run it, **(2)** a release that writes the new one. That is the path.
+For the device that was missed, `merge` throws `StateFromNewerAppError` for a schema newer than it knows: the
+file is then skipped and reported as "update the app", and that device keeps working with the rest. It is a
+backup, not a plan: that device is out of sync until it is updated. Adding fields a reader ignores needs no new
+schema identifier. (SPEC.md §5, "State from a newer version of the app".)
 
 ## Decisions for the owner before starting
 
@@ -58,8 +64,9 @@ These are stored or permanent, so settle them first.
 - **The snapshot schema.** What one device's file holds, inside the encryption. Proposed:
   `{"schema":"picr-sync/1","routes":[...],"settings":{"values":{...},"stamps":{...}}}`. Here `routes` is every
   route record, deleted ones included (with `updatedAt` and `deleted: true`); leaving out tombstones brings
-  deleted routes back (SPEC.md §1). Encode as UTF-8 JSON. A device that meets a schema it does not know must not
-  merge it.
+  deleted routes back (SPEC.md §1). Encode as UTF-8 JSON. A device that meets a schema newer than it knows must not
+  merge it, and says so with `StateFromNewerAppError`; one that is not picr's schema at all throws an ordinary
+  error.
 - **WebRTC later, or not.** This does not stop the WebRTC plan; both can merge the same records. Decide whether
   the README's "Syncing later" section changes.
 
@@ -90,7 +97,8 @@ A new module, for example `js/db/sync.js`, connects the repository to `RepoSync`
 - **`encode`**: every route record, deleted ones included, plus the settings document with its stamps, as the
   agreed schema.
 - **`merge`**:
-  - Refuse a schema it does not know (throw), without writing anything.
+  - Refuse a schema it does not know, without writing anything: `throw new StateFromNewerAppError()` when it is
+    picr's schema at a version newer than this app reads, an ordinary `Error` for anything else.
   - Per route, by `id`: keep the record with the later `updatedAt` (stamps sort as strings in time order,
     `js/db/hlc.js`).
   - Per settings field, keep the later stamp.
@@ -130,7 +138,8 @@ Use the package's README example as the pattern.
   - a merge is idempotent and order does not matter;
   - a later stamp wins per route and per settings field;
   - a tombstone survives a merge;
-  - an unknown schema is refused.
+  - a newer schema is refused with `StateFromNewerAppError`, and nothing is written; another unknown schema is
+    refused with an ordinary error.
 - **Two devices through the package's fake:** `src/testing/fake-github.js` in the vendored copy, used as the
   package's own tests use it. They converge; a route deleted on one is deleted on the other.
 - **The end-to-end test** (`e2e/e2e.mjs`) gains nothing that needs GitHub. Real GitHub is checked by hand

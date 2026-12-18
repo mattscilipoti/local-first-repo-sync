@@ -18,7 +18,7 @@
  * The host is behind a transport (src/transports/github.js); RepoSync never builds a URL itself.
  */
 import * as format from "./format.js";
-import { RepoSyncError, textFor } from "./errors.js";
+import { RepoSyncError, isStateFromNewerApp, textFor } from "./errors.js";
 import { devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "./names.js";
 import { parseRecoveryRecord } from "./recovery.js";
 import { yjsState } from "./yjs-state.js";
@@ -474,7 +474,18 @@ export class RepoSync {
         this.#rollbacks.delete(file.name);
       }
       // Merging even a rolled-back state is harmless: the merge is idempotent (SPEC.md §1).
-      await this.#state.merge(result.plaintext);
+      try {
+        await this.#state.merge(result.plaintext);
+      } catch (error) {
+        if (!isStateFromNewerApp(error)) throw error;
+        // The state is from a newer version of the app: handle the file as one of a newer format version (R3).
+        // Skip it without merging, remember it by sha so it is not downloaded again, never overwrite it if it is
+        // ours, and carry on with the other files and with our own write. The app update that can read it
+        // restarts this device, which forgets the skip.
+        this.#newer.add(file.name);
+        this.#skipped.set(file.name, { sha: file.sha, kind: "newer" });
+        continue;
+      }
       this.#known.set(file.name, file.sha);
       changed = true;
     }

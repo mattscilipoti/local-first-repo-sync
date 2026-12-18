@@ -10,10 +10,29 @@ import { readFileSync } from "node:fs";
 import * as Y from "yjs";
 import * as format from "../src/format.js";
 import { FakeGitHub, TOKEN } from "../src/testing/fake-github.js";
+import { StateFromNewerAppError } from "../src/errors.js";
+import { yjsState } from "../src/yjs-state.js";
 import { device, keysOfState, linkFor } from "./helpers.js";
 
 const spec = JSON.parse(readFileSync(new URL("../test-scenarios/rounds-v2.json", import.meta.url)));
 const { appId, project, repo } = spec;
+
+/**
+ * The toy app's state over a Yjs doc, with its one rule about versions: a state that contains the item "@newer"
+ * is one this version of the app cannot read, so merge declines it before writing anything.
+ */
+function toyState(doc) {
+  const state = yjsState({ Y, doc });
+  return {
+    ...state,
+    merge: (bytes) => {
+      const probe = new Y.Doc();
+      Y.applyUpdate(probe, bytes);
+      if (probe.getMap("items").has("@newer")) throw new StateFromNewerAppError();
+      return state.merge(bytes);
+    },
+  };
+}
 
 /** Seal a scenario file with this package's own format code, under a fixed IV. */
 async function sealFile(file, github) {
@@ -51,7 +70,7 @@ for (const scenario of spec.scenarios) {
   test(`scenario: ${scenario.name} (${scenario.covers.join(", ")})`, async () => {
     const github = new FakeGitHub({ repo, project, noCommits: Boolean(scenario.repo.noCommits), push: scenario.repo.push !== false });
     for (const file of scenario.repo.files) await sealFile(file, github);
-    const d = device(github, { appId, project });
+    const d = device(github, { appId, project, state: toyState });
     const ownId = spec.devices.A;
     const ownName = `${ownId}.bin`;
     d.storage.setItem(`${appId}:device-id`, ownId);

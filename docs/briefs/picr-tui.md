@@ -122,10 +122,15 @@ reference does **not** do, and the TUI must:
 Like the web adapter, with the same three jobs, in Go:
 
 - **encode:** all routes, deleted ones included, and settings with their stamps, as the agreed schema.
-- **merge:** refuse a schema it does not know (write nothing); per route keep the later `updatedAt`; per settings
+- **merge:** refuse a schema it does not know, writing nothing: return `ErrStateFromNewerApp` for picr's schema at a version newer than this build reads, and an ordinary error for anything else; per route keep the later `updatedAt`; per settings
   field keep the later stamp; advance the local clock past every stamp it reads; idempotent and independent of the
   order. A tombstone survives a merge.
 - **local change notice:** raised after the TUI's own edits, never after a merge.
+
+**Changing the schema later: two releases**, the same as picr-web (see its brief): first a build that *reads* the new
+schema and still *writes* the old one, then, once the devices that matter run it, a build that writes the new one.
+`ErrStateFromNewerApp` is the backup for the device that was missed: its file is skipped and reported as "update
+the app" (SPEC.md §5), and the TUI keeps working with the rest. It is not a way to skip the two releases.
 
 Put it where the TUI's storage is, so the storage is written in one transaction if it supports that.
 

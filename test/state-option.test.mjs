@@ -7,6 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { RepoSync } from "../src/repo-sync.js";
+import { StateFromNewerAppError, isStateFromNewerApp } from "../src/errors.js";
 import { yjsState } from "../src/yjs-state.js";
 import * as Y from "yjs";
 import { FakeGitHub, TOKEN, REPO } from "../src/testing/fake-github.js";
@@ -29,6 +30,7 @@ function device(github) {
     records,
     listeners,
     failMerges: 0, // the next merges throw, as an app does for a schema it does not know
+    maxSchema: 1, // the newest record schema this version of the app can read
     /** An edit by the app: it is announced. */
     edit(id, value) {
       records.set(id, { id, value, updatedAt: ++clock, deleted: false });
@@ -46,11 +48,14 @@ function device(github) {
       },
       merge: async (bytes) => {
         await later();
-        if (data.failMerges > 0) {
+        const incoming = JSON.parse(decoder.decode(bytes));
+      // A state with a record from a newer schema is declined as a whole, before anything is written.
+      if (incoming.some((record) => (record.schema ?? 1) > data.maxSchema)) throw new StateFromNewerAppError();
+      if (data.failMerges > 0) {
           data.failMerges--;
           throw new Error("schema not known");
         }
-        for (const record of JSON.parse(decoder.decode(bytes))) {
+        for (const record of incoming) {
           const mine = records.get(record.id);
           if (!mine || record.updatedAt > mine.updatedAt) records.set(record.id, record); // not announced: not an edit
           clock = Math.max(clock, record.updatedAt);
@@ -188,4 +193,54 @@ test("yjsState is what `Y` and `doc` become: an app's own edit is announced, a m
   doc.getMap("items").set("later", true);
   assert.equal(announced, 1);
   assert.ok(state.encode() instanceof Uint8Array);
+});
+
+test("a state declined as from a newer version of the app is skipped and reported, and holds back neither the other files nor this device's writes (§9.14, R3)", async () => {
+  const github = new FakeGitHub();
+  const a = device(github); // this version of the app reads schema 1
+  a.data.edit("r1", "one");
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+
+  // b runs a newer version of the app, which has saved a record of schema 2.
+  const b = device(github);
+  b.data.maxSchema = 2;
+  await join(a, b);
+  b.sync.start();
+  await later(20);
+  b.data.records.set("n", { id: "n", value: "new", updatedAt: 50, deleted: false, schema: 2 });
+  b.data.edit("r2", "two");
+  await b.sync.sync();
+
+  // c is another ordinary device, so there is a readable file next to the one that is declined.
+  const c = device(github);
+  await join(a, c);
+  c.data.edit("r3", "three");
+  c.sync.start();
+  await later(20);
+  await c.sync.sync();
+  assert.deepEqual(c.data.live(), ["r1", "r3"], "c merged a's file and skipped b's");
+
+  const before = puts(github);
+  a.sync.start();
+  await later(20);
+  a.data.edit("r4", "four"); // a's own change, made while b's file cannot be read
+  await a.sync.sync();
+  assert.deepEqual(a.data.live(), ["r1", "r3", "r4"], "a merged c's file, and skipped b's without stopping");
+  assert.equal(a.sync.status().state, "needs-app-update");
+  assert.equal(a.sync.status().code, "newer-file");
+  assert.equal(puts(github), before + 1, "a still published its own change");
+
+  // Nothing is lost for a, and nothing is downloaded again while b's file is unchanged.
+  const downloads = () => github.calls.filter((call) => call.download).length;
+  const known = downloads();
+  await a.sync.sync();
+  assert.equal(downloads(), known, "the skipped file is remembered by its sha");
+  for (const d of [a, b, c]) d.sync.stop();
+});
+
+test("StateFromNewerAppError is recognised by its code too, and nothing else is", () => {
+  assert.equal(isStateFromNewerApp(new StateFromNewerAppError()), true);
+  assert.equal(isStateFromNewerApp({ code: "state-from-newer-app" }), true, "a copy of the package vendored twice");
+  assert.equal(isStateFromNewerApp(new Error("schema not known")), false);
+  assert.equal(isStateFromNewerApp(null), false);
 });

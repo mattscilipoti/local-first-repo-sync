@@ -1745,6 +1745,184 @@
      }
     }
    ]
+  },
+  {
+   "name": "a-file-from-a-newer-app-is-skipped-and-reported",
+   "covers": [
+    "R3",
+    "§9.14"
+   ],
+   "why": "During an upgrade devices run different versions of the app. A file whose state the app reports as from a newer version is handled like a file of a newer format version: reported, skipped without merging, and it holds back neither the other files nor this device's own write. It is remembered by sha, so it is not downloaded again; once the other device writes a state this app reads, it merges and the report goes away.",
+   "repo": {
+    "files": [
+     {
+      "device": "B",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "b1",
+       "@newer"
+      ]
+     },
+     {
+      "device": "C",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "c1"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "blobGets": 2,
+      "puts": 1,
+      "items": [
+       "a1",
+       "c1"
+      ],
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1",
+        "c1"
+       ]
+      },
+      "status": {
+       "state": "needs-app-update",
+       "code": "newer-file"
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "blobGets": 0,
+      "puts": 0,
+      "items": [
+       "a1",
+       "c1"
+      ],
+      "status": {
+       "state": "needs-app-update",
+       "code": "newer-file"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "putFile": {
+      "device": "B",
+      "secret": "S1",
+      "counter": 2,
+      "items": [
+       "b1",
+       "b2"
+      ]
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "blobGets": 1,
+      "puts": 0,
+      "items": [
+       "a1",
+       "b1",
+       "b2",
+       "c1"
+      ],
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "own-file-from-a-newer-app-is-never-overwritten",
+   "covers": [
+    "R3",
+    "§9.14"
+   ],
+   "why": "If this device's own file holds a state the app reports as from a newer version (the app was rolled back, or another copy of it updated first), it is held like an own file of a newer format version: never overwritten, not even by choice, and a local edit made meanwhile is kept, not published.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "x",
+       "@newer"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "needs-app-update",
+       "code": "own-file-newer"
+      }
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "ownFile": "unchanged",
+      "items": [
+       "a1",
+       "a2"
+      ],
+      "status": {
+       "state": "needs-app-update",
+       "code": "own-file-newer"
+      }
+     }
+    },
+    {
+     "op": "replace-own-file",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "needs-app-update",
+       "code": "own-file-newer"
+      }
+     }
+    }
+   ]
   }
  ]
 }

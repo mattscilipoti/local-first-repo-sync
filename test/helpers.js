@@ -22,11 +22,12 @@ export function memoryStorage() {
 }
 
 /** A device: a Yjs doc whose data is the map "items", synced by RepoSync through the fake. */
-export function device(github, { storage = memoryStorage(), appId = APP, project, doc = new Y.Doc() } = {}) {
+export function device(github, { storage = memoryStorage(), appId = APP, project, doc = new Y.Doc(), state } = {}) {
   // fetch goes through a handler the test can swap (interceptFetch), since RepoSync's own fetch is private.
   let handler = github.fetch;
   const fetch = (url, init) => handler(url, init);
-  const sync = new RepoSync({ appId, project, Y, doc, storage, fetch, backgroundSync: false });
+  // state: (doc) => a state over that doc, for a test that needs the app to decline a file (see scenarios.test.mjs).
+  const sync = new RepoSync({ appId, project, ...(state ? { state: state(doc) } : { Y, doc }), storage, fetch, backgroundSync: false });
   const items = doc.getMap("items");
   return {
     doc,
