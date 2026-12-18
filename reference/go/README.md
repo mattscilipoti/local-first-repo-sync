@@ -37,7 +37,8 @@ neither writes on an idle round (R8), and that both give the same status code an
 same refusal (R5), and that a Go device restarted from its storage file carries on, and that JavaScript can take over
 that same storage and keep counting. It needs Go 1.27; without it the tests are skipped (`REQUIRE_GO=1` makes that a failure). The Go
 side carries the state as opaque bytes, because the two apps' data models differ and the format never looks inside.
-Run against the fake, not real GitHub.
+These run against the fake. `npm run test:github` (`test/real-github-go.test.mjs`) runs the same pairing against real
+GitHub, in a private test repository: it needs `REPO_SYNC_TEST_REPO` and `REPO_SYNC_TEST_TOKEN`, and is opt-in.
 
 Not covered here: locking and timers (an app adds its own), more than one process on one storage file (there is no
 lock), the readable
