@@ -83,7 +83,8 @@ add in the TUI:
 
 - It uses `net/http` with a `*http.Client` you give it. Set a timeout; the reference leaves it to the caller.
 - Its errors carry the stable codes of SPEC.md §12 (`Error.Code`). Keep them.
-- Real GitHub is checked by hand (section 7 below), as the reference's tests use a fake.
+- The reference's own tests use a fake GitHub. `npm run test:github` in this repository also runs it against real
+  GitHub (see section 7); the TUI's copy needs the same kind of check for its own changes.
 - `test/transport-contract.test.mjs` is the list of behaviours a transport must show.
 
 ### 3. The round: copy `device.go`, then add what an app needs
@@ -193,7 +194,11 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
   the spec, the vectors and the scenarios are enough to implement the round in Go; it does not show that the prose
   alone would have been. If a step turns out to be underspecified, that is a finding for the owner, not something
   to work around.
-- The reference has only been run against a fake GitHub, not real GitHub. It has been checked against the JavaScript
-  through that fake (a file one writes, the other reads), with opaque state, not picr's real data.
-- Restarts are exercised (`storage_test.go`, and the interop test with a storage file), against the fake only. Two
-  processes on one store, and concurrency within one, are not.
+- The reference was checked against real GitHub on 2026-12-18 (`npm run test:github`, a private test repository,
+  commit `2a9454d`): a file the JavaScript writes the Go reads and the reverse (GitHub's wrapped base64, the blob
+  download, the stale-sha refusal), a device starting sync, a state of about 80 KB, and a Go device restarted from its
+  storage file with no token that replaces its own file at counter 2 and is then taken over by JavaScript at
+  counter 3. It was checked against the JavaScript with opaque state, not picr's real data.
+- Still unchecked on real GitHub: states much above 1.5 MB from Go, sustained rate limiting, expiring tokens, and a
+  repository with no commits for Go (the JavaScript side has that check). Two processes on one store, and
+  concurrency within one, are not exercised anywhere.
