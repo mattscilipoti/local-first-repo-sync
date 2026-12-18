@@ -9,7 +9,7 @@
 //                                        a run may still be going)
 //
 // Uses the same variables as the tests: REPO_SYNC_TEST_REPO (owner/name) and REPO_SYNC_TEST_TOKEN. It touches
-// only files under integration/ and repo-sync-it-go-<random>/, and refuses a repository whose name does not contain "test" or that is public,
+// only files under integration/ and repo-sync-it-go-<seconds>-<random>/, and refuses a repository whose name does not contain "test" or that is public,
 // so a wrong variable cannot point it at a real repository. Each removal is one commit (GitHub's API has no
 // batch delete), so a big backlog takes a while.
 import { GitHubTransport } from "../src/transports/github.js";
@@ -39,16 +39,22 @@ async function filesUnder(path) {
   return found;
 }
 
-/** The start of a run named <YYYYMMDDTHHMMSSZ>-..., or null for a name that is not one of ours. */
+/**
+ * The start of a run, in milliseconds, or null for a name that carries no time (a run from before the time was
+ * put in the name). Two kinds of folder: integration/<YYYYMMDDTHHMMSSZ>-..., and the repository-root folder
+ * repo-sync-it-go-<seconds since 1970>-<random> that a Go run which starts sync uses (its project is its app id).
+ */
 function startOf(path) {
+  const own = /^repo-sync-it-go-(\d{10})-/.exec(path);
+  if (own) return Number(own[1]) * 1000;
   const match = /^integration\/(?:probe-)?(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z?-/.exec(path);
   return match ? Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z`) : null;
 }
 
 const hourAgo = Date.now() - 3_600_000;
-// Runs that start sync work at the app's id (SPEC.md §2), which for them is repo-sync-it-go-<random> at the root.
+// Runs that start sync work at the app's id (SPEC.md §2), which for them is repo-sync-it-go-<seconds>-<random> at the root (the older repo-sync-it-go-<8 hex> too).
 const rootEntries = await transport.request("GET", transport.contents(""));
-const ownApps = rootEntries.ok ? (await rootEntries.json()).filter((e) => e.type === "dir" && /^repo-sync-it-go-[0-9a-f]{8}$/.test(e.name)) : [];
+const ownApps = rootEntries.ok ? (await rootEntries.json()).filter((e) => e.type === "dir" && /^repo-sync-it-go-(\d{10}-[0-9a-f]{4}|[0-9a-f]{8})$/.test(e.name)) : [];
 const found = [...(await filesUnder(ROOT))];
 for (const dir of ownApps) found.push(...(await filesUnder(dir.path)));
 const leftovers = found.filter((f) => all || !(startOf(f.path) > hourAgo));

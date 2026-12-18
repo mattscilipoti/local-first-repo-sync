@@ -8,7 +8,7 @@
 // Needs Go 1.27 or later, like test/interop.test.mjs.
 //
 // It works in its own folder, integration/<time>-<random>-go/devices, and removes its files at the end. An
-// interrupted run leaves them behind (and a folder named repo-sync-it-go-<random> at the repository root): `npm run clean:test-repo` lists and removes them. The secret is random
+// interrupted run leaves them behind (and a folder named repo-sync-it-go-<seconds>-<random> at the repository root): `npm run clean:test-repo` lists and removes them. The secret is random
 // per run and never printed; the token is passed to the Go program on standard input, never on its command line.
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -41,6 +41,13 @@ const GO_DEVICE = "9999999999999999";
 const run = `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "")}-${randomBytes(2).toString("hex")}`;
 const project = `integration/${run}-go`;
 const dir = devicesDir(project);
+
+/**
+ * An app id of its own for a run that starts sync, since that puts the project at the app id (SPEC.md §2). It
+ * holds the start time (seconds since 1970), so scripts/clean-test-repo.mjs can leave a run that is still going
+ * alone. Lowercase letters, digits and hyphens, 40 characters at most: this is 31.
+ */
+const ownAppId = () => `${APP}-go-${Math.floor(Date.now() / 1000)}-${randomBytes(2).toString("hex")}`;
 
 
 /**
@@ -117,7 +124,7 @@ describe("Go against real GitHub", { skip }, () => {
   test("Go starts sync (R6), and a state GitHub wraps over many lines is downloaded and merged by JavaScript", async () => {
     // Starting sync puts the project at the app's id (SPEC.md §2), so this run needs an app id of its own: the
     // folder named after APP already holds other tests' files, and R5 rightly refuses to start sync beside them.
-    const ownApp = `${APP}-go-${randomBytes(4).toString("hex")}`; // lowercase, 40 characters at most (SPEC.md §2)
+    const ownApp = ownAppId(); // lowercase, 40 characters at most (SPEC.md §2)
     const dirB = devicesDir(ownApp);
     // Random bytes, so the base64 spans many 60-character lines.
     const big = randomBytes(60_000).toString("base64");
@@ -139,7 +146,7 @@ describe("Go against real GitHub", { skip }, () => {
   });
 
   test("a restarted Go device carries on from its storage file, and JavaScript can take over that storage", async () => {
-    const ownApp = `${APP}-go-${randomBytes(4).toString("hex")}`;
+    const ownApp = ownAppId();
     const ownDir = devicesDir(ownApp);
     // The storage file holds the secret and the token (the token is what this checks survives a restart), so it
     // lives in a private temporary folder that is removed at the end, and nothing here prints its contents.
