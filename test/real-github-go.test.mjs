@@ -13,6 +13,9 @@
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as Y from "yjs";
 import * as format from "../src/format.js";
 import { RepoSync } from "../src/repo-sync.js";
@@ -132,6 +135,56 @@ describe("Go against real GitHub", { skip }, () => {
       }
     } finally {
       await clearFolder(transport, dirB);
+    }
+  });
+
+  test("a restarted Go device carries on from its storage file, and JavaScript can take over that storage", async () => {
+    const ownApp = `${APP}-go-${randomBytes(4).toString("hex")}`;
+    const ownDir = devicesDir(ownApp);
+    // The storage file holds the secret and the token (the token is what this checks survives a restart), so it
+    // lives in a private temporary folder that is removed at the end, and nothing here prints its contents.
+    const folder = mkdtempSync(join(tmpdir(), "real-store-"));
+    const storageFile = join(folder, "store.json");
+    try {
+      const first = await runGo({ repo, token, appId: ownApp, storageFile, stateHex: hex(stateWith("one")) });
+      assert.equal(first.status.state, "ok", JSON.stringify(first.status));
+      // A new process with no token: the stored connection and token are used as they are.
+      const second = await runGo({ repo, token: "", appId: ownApp, storageFile, stateHex: hex(stateWith("one", "two")), edited: true });
+      assert.equal(second.status.state, "ok", JSON.stringify(second.status));
+      assert.equal(second.deviceId, first.deviceId, "the device id is kept for life");
+      assert.equal(second.secret, first.secret);
+
+      const open = async () => {
+        const files = (await transport.list(ownDir)).files;
+        assert.equal(files.length, 1, "one file: the restarted device replaced its own");
+        assert.equal(files[0].name, `${first.deviceId}.bin`);
+        return format.open({ secret: first.secret, appId: ownApp, project: ownApp, deviceId: first.deviceId, file: await transport.read(ownDir, files[0]) });
+      };
+      const afterRestart = await open();
+      assert.equal(afterRestart.counter, 2, "counter 2: it went on from its own file, with the sha GitHub listed");
+      assert.deepEqual(keysOfState(afterRestart.plaintext), ["one", "two"]);
+
+      // JavaScript opens the same store and is that device: same id, same secret, the stored token.
+      const storage = memoryStorage();
+      for (const [key, value] of Object.entries(JSON.parse(readFileSync(storageFile, "utf8")))) storage.setItem(key, value);
+      const doc = new Y.Doc();
+      const sync = new RepoSync({ appId: ownApp, project: ownApp, Y, doc, storage, backgroundSync: false });
+      try {
+        assert.equal(sync.settings.deviceId, first.deviceId);
+        sync.start();
+        while (sync.status().state === "syncing") await new Promise((resolve) => setTimeout(resolve, 50));
+        doc.getMap("items").set("from-js", true);
+        await sync.sync();
+        assert.equal(sync.status().state, "ok", sync.status().message);
+      } finally {
+        sync.stop();
+      }
+      const afterTakeover = await open();
+      assert.equal(afterTakeover.counter, 3, "JavaScript continued Go's counter");
+      assert.deepEqual(keysOfState(afterTakeover.plaintext), ["from-js", "one", "two"]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+      await clearFolder(transport, ownDir);
     }
   });
 });
