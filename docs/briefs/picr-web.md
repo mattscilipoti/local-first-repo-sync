@@ -20,19 +20,11 @@ truth where this brief is unclear.
 - The package is experimental and **not independently security-reviewed**. Say so wherever picr-web describes
   syncing.
 
-## Status: blocked on one package change
+## Status: the package has the change
 
-**The package needs a change before picr-web can use it.** Today `RepoSync` syncs a Yjs document: it calls
-`Y.encodeStateAsUpdate(doc)` and `Y.applyUpdate(doc, bytes, origin)` synchronously, and listens to
-`doc.on("update")`. picr-web does not use Yjs, and its state lives in IndexedDB, so reading and merging it is
-asynchronous.
-
-The format itself does not care: SPEC.md §1 asks only that merging is idempotent, commutative and associative,
-and names "rows keyed by id with last-writer-wins by a hybrid logical clock and tombstones" as one way. That is
-what picr-web's `js/db/repo.js` already does.
-
-The change proposed for the package, pending the owner's approval: a `state` option on `RepoSync`, used instead
-of `Y` and `doc`:
+`RepoSync` used to sync only a Yjs document. It now also takes a `state` option, which picr-web uses instead of
+`Y` and `doc`, because picr-web does not use Yjs and its state lives in IndexedDB, where reading and merging are
+asynchronous:
 
 ```js
 state: {
@@ -42,9 +34,16 @@ state: {
 }
 ```
 
-`Y` and `doc` would keep working, as a ready-made `state` for Yjs. **Do not start the steps below until the owner
-says the package has this, and at which commit.** Then pin to that commit. If the final names differ, the
-package's README is right and this brief is wrong.
+The format itself does not care what the state is: SPEC.md §1 asks only that merging is idempotent, commutative
+and associative, and names "rows keyed by id with last-writer-wins by a hybrid logical clock and tombstones" as
+one way. That is what picr-web's `js/db/repo.js` already does. `Y` and `doc` still work, as a ready-made `state`
+(`yjsState`).
+
+**Pin to the commit the owner names.** It is the one that merged the `state` option; the package's README
+("An app that does not use Yjs") says what each function must do. If the names there differ from this brief, the
+README is right and this brief is wrong. One thing to plan for, from that README: a `merge` that throws (for a
+schema it does not know) stops that round's later files from being merged until the app can read the file, so
+change the schema identifier only together with an app version that reads both.
 
 ## Decisions for the owner before starting
 
@@ -147,7 +146,7 @@ Use the package's README example as the pattern.
 
 ## Done means
 
-- The package has the `state` option, and picr-web pins and vendors that commit, with the service worker list
+- picr-web pins and vendors the package at the commit that has the `state` option, with the service worker list
   updated.
 - `stores.js` waits for the transaction to commit.
 - Two devices sync through the fake in tests, and through a throwaway repository by hand.

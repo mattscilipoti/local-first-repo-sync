@@ -26,7 +26,7 @@ own, end-to-end encrypted.
 
 ## What is here
 
-- **`RepoSync`** (`src/repo-sync.js`): connects a Yjs document to a repository. It pulls, merges, encrypts and
+- **`RepoSync`** (`src/repo-sync.js`): connects an app's state, a Yjs document or your own, to a repository. It pulls, merges, encrypts and
   pushes, schedules rounds in the background, and reports a `status()` with stable codes an app can show in its
   own words.
 - **`GitHubTransport`** (`src/transports/github.js`): the GitHub calls. Other hosts are assumed to be similar,
@@ -70,6 +70,35 @@ sync.start();
 Each device needs a fine-grained GitHub token for that one repository, with **Contents: Read and write**. Use a
 private repository. The secret in the link is the key: anyone with the link and read access to the repository
 can decrypt. Save a recovery record (`buildRecoveryRecord`) somewhere outside the browser.
+
+### An app that does not use Yjs
+
+Give `state` instead of `Y` and `doc`: three functions, which may be asynchronous (IndexedDB is).
+
+```js
+const sync = new RepoSync({
+  ...browserHooks(), appId: "my-app", storage: localStorage,
+  state: {
+    encode: async () => Uint8Array,            // this device's whole state, deleted records included
+    merge: async (bytes) => {},                // merge another device's state into this one
+    subscribe: (onLocalChange) => unsubscribe, // call onLocalChange after each of the app's own edits
+  },
+});
+```
+
+The merge must be idempotent, commutative and associative (SPEC.md §1): for example rows keyed by id, the later
+stamp wins, and a deleted row stays as a tombstone. Three rules for the functions:
+
+- **`subscribe` is called for the app's own edits, never after a merge** (R8). A merge that announced itself would
+  be published back, and devices would write at each other for ever.
+- **`merge` throws for state it cannot use** (for example a schema it does not know) and must write nothing in
+  that case. The round then reports `unexpected`, and the same file is tried again on the next round, so an app
+  update that learns the schema fixes it. Until then **no later file in that round is merged either**: one file
+  the app cannot read holds the others back. Start your state with your own schema identifier (SPEC.md §5), and
+  change it only together with a new app version.
+- **`encode` resolves to a `Uint8Array`.** Anything else is reported and nothing is written.
+
+`Y` and `doc` are the shorthand for `state: yjsState({ Y, doc })`, which is exported.
 
 ## Where the design lives
 
