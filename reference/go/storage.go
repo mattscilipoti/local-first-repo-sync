@@ -42,8 +42,8 @@ func (m *MemoryStorage) Remove(key string) error       { delete(m.values, key); 
 // and the token, so it is created readable by its owner only (0600, in a 0700 folder), and an app must keep it
 // out of backups it does not trust, version control and logs.
 //
-// Each save writes a temporary file and renames it over the real one, so a crash leaves the old file or the new
-// one, never half of one. Use one process per file: there is no lock, and two processes would overwrite each
+// Each save writes a temporary file and renames it over the real one, then syncs the folder, so a crash leaves the
+// old file or the new one, never half of one, and a save that returned is not undone by a power cut. Use one process per file: there is no lock, and two processes would overwrite each
 // other's changes.
 type FileStorage struct {
 	path   string
@@ -103,5 +103,22 @@ func (s *FileStorage) save() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), s.path)
+	if err := os.Rename(tmp.Name(), s.path); err != nil {
+		return err
+	}
+	return syncFolder(filepath.Dir(s.path))
+}
+
+// syncFolder makes the rename itself durable. Syncing the file makes its bytes safe, but until the folder is synced
+// a power cut can bring the old file back, and with it older highest counters: a device that forgot a counter
+// accepts an older snapshot without reporting a rollback (R12). Best effort: a platform or filesystem that cannot
+// sync a folder (Windows cannot even open one) has still done the rename, so that is not an error.
+func syncFolder(path string) error {
+	folder, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer folder.Close()
+	_ = folder.Sync()
+	return nil
 }
