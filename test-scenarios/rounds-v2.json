@@ -1664,6 +1664,87 @@
      }
     }
    ]
+  },
+  {
+   "name": "a-conflict-retry-does-not-overwrite-an-own-file-that-turned-newer",
+   "covers": [
+    "R3",
+    "R4",
+    "§9.6"
+   ],
+   "why": "After a stale-sha conflict the device lists and merges again before its one retry. That second listing can show that its own file is now from a newer format version (another copy of the app updated first). The retry must check again what it may write, and stop: a newer own file is never overwritten.",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 1,
+      "items": [
+       "x"
+      ]
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "host",
+     "failPut": {
+      "status": 409,
+      "times": 1
+     },
+     "onListing": {
+      "nth": 1,
+      "putFile": {
+       "device": "A",
+       "secret": "S1",
+       "counter": 2,
+       "items": [
+        "x",
+        "y"
+       ],
+       "tamper": "version-3"
+      }
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 1,
+      "items": [
+       "a1",
+       "a2",
+       "x"
+      ],
+      "status": {
+       "state": "needs-app-update",
+       "code": "own-file-newer"
+      }
+     }
+    }
+   ]
   }
  ]
 }
