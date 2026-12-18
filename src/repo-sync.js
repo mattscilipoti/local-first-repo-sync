@@ -515,6 +515,15 @@ export class RepoSync {
     if (!queued) this.#replaceOwn = false;
   }
 
+  /**
+   * False when what this device has read forbids a write (R3, R13): its own file is unreadable or newer, or its
+   * key is in doubt. A round checks it before pushing, and the R4 retry checks it again, because the pull between
+   * the conflict and the retry can change the answer.
+   */
+  #mayWrite() {
+    return !this.ownFileProblem() && !this.#keyInDoubt();
+  }
+
   /** Publish this device's full state to its own file. */
   async #push() {
     const settings = this.settings;
@@ -545,6 +554,9 @@ export class RepoSync {
         if (error.code === "conflict" && attempt === 0) {
           this.#etag = null;
           await this.#pull();
+          // That pull can show our own file is now newer or unreadable (R3): never overwrite it. Stop without
+          // writing; the status says why, and the change stays pending.
+          if (!this.#mayWrite()) return;
           continue;
         }
         throw error;
@@ -572,7 +584,7 @@ export class RepoSync {
     this.#notify();
     try {
       await this.#pull();
-      if (this.#dirty && !this.ownFileProblem() && !this.#keyInDoubt()) await this.#push();
+      if (this.#dirty && this.#mayWrite()) await this.#push();
       this.#error = null;
       this.lastSuccess = this.#now();
     } catch (error) {

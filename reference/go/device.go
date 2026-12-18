@@ -354,6 +354,11 @@ func (d *Device) othersWrongKey() bool {
 	return false
 }
 
+// mayWrite is every reason to hold back a write that comes from what the device has read (R3, R13): its own file is
+// unreadable or newer, or its key is in doubt. A round checks it before pushing, and the R4 retry checks it again,
+// because the pull between the conflict and the retry can change the answer.
+func (d *Device) mayWrite() bool { return d.ownFileProblem() == "" && !d.keyInDoubt() }
+
 func (d *Device) push() error {
 	t := d.transport()
 	name := d.ownName()
@@ -386,6 +391,12 @@ func (d *Device) push() error {
 				if err := d.pull(); err != nil {
 					return err
 				}
+				// What that pull read can forbid the retry: our own file may now be newer or unreadable, which
+				// R3 says is never overwritten. Stop without writing; the status says why, and the change stays
+				// pending for when the user acts.
+				if !d.mayWrite() {
+					return nil
+				}
 				continue
 			}
 			return err
@@ -412,7 +423,7 @@ func (d *Device) Sync() {
 		return
 	}
 	err := d.pull()
-	if err == nil && d.dirty && d.ownFileProblem() == "" && !d.keyInDoubt() {
+	if err == nil && d.dirty && d.mayWrite() {
 		err = d.push()
 	}
 	if err == nil {

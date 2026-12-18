@@ -208,7 +208,9 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
   sha}`; `sha` is the file's current sha and is omitted only when this device has no file yet. Commit message:
   `Sync from device <first 8 hex digits of deviceId>`. On `409` or `422` (the sha was stale, for example another
   tab wrote it) list and merge again, then retry once (**R4**). If the retry also fails, the device gives up until the next round and keeps its local
-  state unchanged; it does not retry in a loop.
+  state unchanged; it does not retry in a loop. The retry is a write like any other: if the new listing shows that
+  the device's own file is now `newer` or unreadable (**R3**), or that its key is in doubt (**R13**), it does not
+  write, and its status says why.
 - **First join**: a device with no secret for this (repo, project) MUST NOT invent one if the devices directory already
   holds snapshots, because it could not read them and would split the repository into two keys. It must get the
   secret from a link or recovery record (**R5**). Creating a new secret MUST be an explicit user action ("start
