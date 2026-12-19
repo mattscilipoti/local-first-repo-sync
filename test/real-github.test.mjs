@@ -16,7 +16,7 @@
 //
 // That check can run only once per repository: its first write makes the first commit, and deleting the
 // files afterwards does not undo that. To run it again, delete the repository and create it again empty.
-// If the repository already has commits, the check fails before writing anything and says so.
+// If the repository already has commits, the check is skipped, with a warning from the preflight.
 //
 // `npm run test:github` first runs scripts/preflight-github.mjs, which lists the repositories and variables in use
 // and fails early, before any write, if one is missing, public, unwritable, or (for the empty one) not empty.
@@ -219,9 +219,15 @@ describe("real GitHub", { skip }, () => {
   });
 });
 
-describe("real GitHub, a repository with no commits", {
-  skip: skip || (emptyRepo ? false : "set REPO_SYNC_TEST_EMPTY_REPO to check a repository with no commits"),
-}, () => {
+// A repository that already has commits cannot show the first-write case again, so skip rather than fail
+// (scripts/preflight-github.mjs has already warned). The check in `before` below stays as a guard.
+let emptySkip = skip || (emptyRepo ? false : "set REPO_SYNC_TEST_EMPTY_REPO to check a repository with no commits");
+if (!emptySkip) {
+  const status = (await new GitHubTransport({ repo: emptyRepo, token }).request("GET", `/repos/${emptyRepo}/commits?per_page=1`)).status;
+  if (status !== 409) emptySkip = `${emptyRepo} already has commits (status ${status}); recreate it empty to run this check`;
+}
+
+describe("real GitHub, a repository with no commits", { skip: emptySkip }, () => {
   const emptyProject = `${project}-first`;
   const emptyDir = devicesDir(emptyProject);
   let transport;

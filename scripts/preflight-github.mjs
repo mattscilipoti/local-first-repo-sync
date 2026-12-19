@@ -5,7 +5,8 @@
 //
 // What it can and cannot know: GitHub reports whether the token may push (`permissions.push`) when the token
 // is allowed to see that; a fine-grained token that hides it passes here and would fail at the first write.
-// The token is never printed, only whether it is set.
+// The token is never printed, only whether it is set. A repository meant to be empty that already has commits is a
+// warning, not a stop: the no-commits tests skip themselves and everything else still runs.
 import { spawnSync } from "node:child_process";
 import { GitHubTransport } from "../src/transports/github.js";
 
@@ -17,6 +18,9 @@ const line = (mark, label, detail) => console.log(`  ${mark} ${label.padEnd(30)}
 const ok = (label, detail) => line("ok  ", label, detail);
 const bad = (label, detail) => { problems.push(`${label}: ${detail}`); line("FAIL", label, detail); };
 const note = (label, detail) => line("note", label, detail);
+// A warning does not stop the run, but is repeated in a box at the end so it cannot be missed.
+const warnings = [];
+const warn = (label, detail) => { warnings.push(`${label}: ${detail}`); line("WARN", label, detail); };
 
 console.log("test:github will use:");
 
@@ -56,7 +60,7 @@ if (repo && token) {
       // 409 is how GitHub answers the commits of a repository with none; the no-commits tests need that.
       const commits = await empty.request("GET", `/repos/${emptyRepo}/commits?per_page=1`);
       if (commits.status === 409) ok("empty repository has no commits", "as the check needs");
-      else bad("empty repository has no commits", `${emptyRepo} already has commits (status ${commits.status}); that check runs once per repository: delete it, create it again without a README`);
+      else warn("empty repository has no commits", `${emptyRepo} already has commits (status ${commits.status}); the no-commits checks will be SKIPPED`);
     }
   }
   const limit = await new GitHubTransport({ repo, token }).request("GET", "/rate_limit").catch(() => null);
@@ -67,8 +71,14 @@ if (repo && token) {
   }
 }
 
+if (warnings.length) {
+  const bar = "!".repeat(78);
+  console.warn(`\n${bar}\nWARNING: some checks will not run.`);
+  for (const w of warnings) console.warn(`  - ${w}`);
+  console.warn(`  To run the no-commits checks, delete that repository and create it again as private with no README.\n${bar}`);
+}
 if (problems.length) {
   console.error(`\n${problems.length} problem${problems.length > 1 ? "s" : ""}; nothing was run.`);
   process.exit(1);
 }
-console.log("\nAll resources available.\n");
+console.log(warnings.length ? "\nResources available, with the warning above.\n" : "\nAll resources available.\n");
