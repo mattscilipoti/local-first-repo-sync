@@ -132,7 +132,9 @@ npm run lint:workflows   # actionlint on .github/workflows (installed by the dev
 npm run test:github      # against real GitHub: needs REPO_SYNC_TEST_REPO and REPO_SYNC_TEST_TOKEN for a
                          # private repository kept for testing; REPO_SYNC_TEST_EMPTY_REPO, optional, adds a
                          # one-time check of a repository with no commits (see test/real-github.test.mjs).
-                         # Also runs the Go reference against GitHub (test/real-github-go.test.mjs)
+                         # Also runs the Go reference against GitHub (test/real-github-go.test.mjs).
+                         # Starts with scripts/preflight-github.mjs: lists the resources it will use and fails
+                         # early if one is missing or the token cannot write; it writes nothing.
 npm run clean:test-repo  # lists files an interrupted real-GitHub run left under integration/; add `-- --yes` to remove
 ```
 

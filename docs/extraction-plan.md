@@ -95,7 +95,10 @@ a fallback until the owner deletes them.
   `REPO_SYNC_TEST_REPO` and `REPO_SYNC_TEST_TOKEN`; skipped in `node --test` and CI). The fake now converts
   contents-API downloads the way GitHub does, so the ordinary tests catch a return to that API. A repository with
   no commits was checked on 2026-12-16 (`REPO_SYNC_TEST_EMPTY_REPO`, commit `2be797c`). Still unverified:
-  sustained rate limiting and expiring tokens.
+  sustained rate limiting and expiring tokens. The owner also tried a repository with no commits by hand
+  (2026-12-19); what that covered was not recorded, so the Go device's first write to such a repository is
+  still unverified. `npm run test:github` starts with `scripts/preflight-github.mjs`, which checks the
+  repositories, token and Go before any write.
 - **Found by the Squirrel Tracks swap (2026-12-16).**
   - Fixed: the CLI's `delete --unreadable` deleted format v1 files as malformed, though they decrypt with the
     old app's key. It now lists them as "format v1" and deletes one only when it is named and `--force` is given.
