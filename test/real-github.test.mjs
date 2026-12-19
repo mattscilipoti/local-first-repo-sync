@@ -18,6 +18,8 @@
 // files afterwards does not undo that. To run it again, delete the repository and create it again empty.
 // If the repository already has commits, the check fails before writing anything and says so.
 //
+// `npm run test:github` first runs scripts/preflight-github.mjs, which lists the repositories and variables in use
+// and fails early, before any write, if one is missing, public, unwritable, or (for the empty one) not empty.
 // Run it with `npm run test:github`. It deliberately does not read GITHUB_TOKEN: the devices CLI uses that
 // one, and a token set for real work must not quietly point this test at a real repository.
 //

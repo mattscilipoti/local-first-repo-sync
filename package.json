@@ -20,7 +20,7 @@
   ],
   "scripts": {
     "test": "node --test && python3 test/verify_vectors.py",
-    "test:github": "node --test --test-concurrency=1 test/real-github.test.mjs test/real-github-go.test.mjs",
+    "test:github": "node scripts/preflight-github.mjs && node --test --test-concurrency=1 test/real-github.test.mjs test/real-github-go.test.mjs",
     "clean:test-repo": "node scripts/clean-test-repo.mjs",
     "lint:workflows": "actionlint",
     "vectors": "node scripts/generate-vectors.mjs"

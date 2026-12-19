@@ -5,7 +5,8 @@
 //
 // Opt-in (`npm run test:github` only), with the same two variables and the same rules as test/real-github.test.mjs (a PRIVATE repository
 // kept for testing; a token limited to it; never GITHUB_TOKEN). Run it with `npm run test:github`.
-// Needs Go 1.27 or later, like test/interop.test.mjs.
+// Needs Go 1.27 or later, like test/interop.test.mjs. scripts/preflight-github.mjs checks the variables, the
+// repository and Go first.
 //
 // It works in its own folder, integration/<time>-<random>-go/devices, and removes its files at the end. An
 // interrupted run leaves them behind (and a folder named repo-sync-it-go-<seconds>-<random> at the repository root): `npm run clean:test-repo` lists and removes them. The secret is random
