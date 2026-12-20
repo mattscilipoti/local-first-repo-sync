@@ -211,8 +211,9 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 
 ## Rate limits
 
-The Go `Device` has no clock, so it does not hold off by itself. When a round fails with code `rate-limited`, the
-error's `RetryAfter` (a `time.Duration`) says how long GitHub asked to wait, or is zero if it did not say. The TUI
-should send no round before that, or before 1 minute if zero, doubling for each rate limit in a row up to 15
-minutes (SPEC.md §6, Errors). GitHub warns that carrying on while limited can get a token banned. The JavaScript
-`RepoSync` does this itself and reports `status().retryAt`.
+The Go `Device` waits by itself after a rate limit: `Sync` sends nothing until the wait is over, and
+`Status().RetryAt` says when (SPEC.md §6, Errors). The wait is the time GitHub gave (`Error.RetryAfter`, when
+`RetryAfterStated`), else 1 minute doubling to 15, and never over an hour; the numbers are in
+`reference/go/timings.go`, generated from `shared/timings.json`. The TUI only has to show the status and keep
+calling `Sync` as usual. The device counts the wait in its `Clock`, which defaults to the real time (`SystemClock`);
+set `d.Clock` to your own to test it. No real rate limit has been triggered, so this is checked against the fake host only.

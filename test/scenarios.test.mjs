@@ -146,6 +146,7 @@ for (const scenario of spec.scenarios) {
       if ("result" in expect) assert.equal(result, expect.result, `${where}: result`);
       if ("hasSecret" in expect) assert.equal(Boolean(d.sync.settings?.secret), expect.hasSecret, `${where}: hasSecret`);
       if ("puts" in expect) assert.equal(calls.filter((c) => c.method === "PUT").length, expect.puts, `${where}: PUT requests`);
+      if ("requests" in expect) assert.equal(calls.length, expect.requests, `${where}: requests`);
       if ("blobGets" in expect) assert.equal(calls.filter((c) => c.method === "GET" && /\/git\/blobs\//.test(c.path)).length, expect.blobGets, `${where}: blob downloads`);
       if ("requestsOutsideProject" in expect) assert.equal(calls.filter((c) => c.path.includes("/other-app/")).length, expect.requestsOutsideProject, `${where}: requests outside the project`);
       if (expect.items) assert.deepEqual(d.keys(), expect.items, `${where}: items`);

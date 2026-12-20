@@ -25,6 +25,10 @@ A `Merge` that cannot read a state because it comes from a newer version of the 
 having changed nothing: the file is then skipped and reported as `newer-file` (or `own-file-newer`), and the other files
 and this device's own writes carry on (SPEC.md §5). Any other error fails the round.
 
+After a rate limit the `Device` sends nothing until the wait is over and reports `Status().RetryAt` (SPEC.md §6, Errors).
+It counts the wait in its `Clock`, an interface whose default, `SystemClock`, is the real time, so a test can move time
+by setting `d.Clock`. The wait values are in `timings.go`, generated from `shared/timings.json`.
+
 An app supplies its own `App` (encode its whole state, merge another's) and calls `MarkChanged` after its own
 edits and never after a merge (R8). `OpenDevice(appID, app, client, storage)` keeps the device id, the secret, the
 token and the highest counters in a `Storage`, and restores them at the next start; `NewDevice` keeps nothing. The

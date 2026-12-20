@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // ErrStateFromNewerApp is what an App's Merge returns for a state it cannot read because it comes from a newer
@@ -45,6 +46,8 @@ type Status struct {
 	// Detail is the technical reason behind an error state (for example the network error's text), for an app's
 	// log or a "details" line. It is never a secret: errors carry no token or key. Empty when there is no error.
 	Detail string
+	// RetryAt, for a rate limit: the device sends nothing before this time (SPEC.md §6, Errors). Zero otherwise.
+	RetryAt time.Time
 }
 
 type skipped struct{ sha, kind string }
@@ -57,6 +60,8 @@ type Device struct {
 	App      App
 	Client   *http.Client
 	BaseURL  string
+	// Clock is the time the rate-limit wait is counted in. NewDevice sets SystemClock; a test replaces it.
+	Clock Clock
 
 	settings *Settings
 
@@ -80,11 +85,15 @@ type Device struct {
 	replaceOwn   bool
 	lastErr      *Error
 	succeeded    bool
+
+	// After a rate limit the device sends no request until rateLimitedUntil (SPEC.md §6, Errors).
+	rateLimitedUntil time.Time
+	rateLimitsInARow int
 }
 
 // NewDevice makes a device for one app. deviceID is 16 lowercase hex digits and is kept for the device's life.
 func NewDevice(appID, deviceID string, app App, client *http.Client) *Device {
-	d := &Device{AppID: appID, DeviceID: deviceID, App: app, Client: client, BaseURL: "https://api.github.com", randRead: rand.Reader}
+	d := &Device{AppID: appID, DeviceID: deviceID, App: app, Client: client, BaseURL: "https://api.github.com", Clock: SystemClock{}, randRead: rand.Reader}
 	d.newIV = func() []byte {
 		iv := make([]byte, ivBytes)
 		if _, err := io.ReadFull(rand.Reader, iv); err != nil {
@@ -105,6 +114,7 @@ func (d *Device) resetState() {
 	d.skip = map[string]skipped{}
 	d.rollbacks = map[string]bool{}
 	d.replaceOwn, d.lastErr, d.succeeded, d.dirty = false, nil, false, false
+	d.rateLimitedUntil, d.rateLimitsInARow = time.Time{}, 0
 }
 
 func (d *Device) ownName() string { return d.DeviceID + ".bin" }
@@ -122,7 +132,7 @@ func (d *Device) ctx() Context {
 }
 
 func (d *Device) transport() *Transport {
-	return &Transport{BaseURL: d.BaseURL, Repo: d.settings.Repo, Token: d.settings.Token, Client: d.Client}
+	return &Transport{BaseURL: d.BaseURL, Repo: d.settings.Repo, Token: d.settings.Token, Client: d.Client, Clock: d.Clock}
 }
 
 func (d *Device) newSecret() (string, error) {
@@ -181,7 +191,7 @@ func (d *Device) Connect(repo, token string) error {
 	if existing != nil && existing.Repo == repo {
 		project = existing.Project
 	}
-	t := &Transport{BaseURL: d.BaseURL, Repo: repo, Token: token, Client: d.Client}
+	t := &Transport{BaseURL: d.BaseURL, Repo: repo, Token: token, Client: d.Client, Clock: d.Clock}
 	if _, err := t.Verify(); err != nil {
 		return err
 	}
@@ -438,19 +448,40 @@ func (d *Device) Sync() {
 	if d.settings == nil || d.settings.Token == "" {
 		return
 	}
+	// Held off by a rate limit: send nothing until the time is up (the status keeps saying rate-limited).
+	if d.Clock.Now().Before(d.rateLimitedUntil) {
+		return
+	}
 	err := d.pull()
 	if err == nil && d.dirty && d.mayWrite() {
 		err = d.push()
 	}
 	if err == nil {
 		d.lastErr, d.succeeded = nil, true
+		d.rateLimitedUntil, d.rateLimitsInARow = time.Time{}, 0
 		return
 	}
 	if e, ok := err.(*Error); ok {
 		d.lastErr = e
+		if e.Code == "rate-limited" {
+			d.holdOff(e)
+		}
 	} else {
 		d.lastErr = &Error{Code: "unexpected", Detail: err.Error()}
 	}
+}
+
+// holdOff sets how long to send nothing after a rate limit (SPEC.md §6, Errors): the time the host gave; else the
+// unstated wait, doubling for each rate limit in a row up to its cap. No wait is under a second or over the overall
+// cap. The values are in shared/timings.json, through the generated timings.go.
+func (d *Device) holdOff(e *Error) {
+	d.rateLimitsInARow++
+	wait := min(RateLimitUnstatedWait<<(d.rateLimitsInARow-1), RateLimitUnstatedWaitCap)
+	if e.RetryAfterStated {
+		wait = e.RetryAfter
+	}
+	wait = min(max(wait, time.Second), RateLimitWaitCap)
+	d.rateLimitedUntil = d.Clock.Now().Add(wait)
 }
 
 // ReplaceOwnFile is the user's explicit choice to publish over our own unreadable file (R3). Whatever it holds
@@ -501,7 +532,11 @@ func (d *Device) Status() Status {
 		if d.lastErr.Kind == "network" {
 			state = "offline"
 		}
-		return Status{State: state, Code: d.lastErr.Code, Detail: d.lastErr.Detail}
+		status := Status{State: state, Code: d.lastErr.Code, Detail: d.lastErr.Detail}
+		if d.lastErr.Code == "rate-limited" {
+			status.RetryAt = d.rateLimitedUntil
+		}
+		return status
 	}
 	switch d.ownFileProblem() {
 	case Newer:
