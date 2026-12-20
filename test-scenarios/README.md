@@ -40,7 +40,7 @@ A scenario has `name`, `covers` (the rules and §9 items it tests), `why`, then:
 | `connect` | The user enters the repository and token. With `device.secret` set, the device first takes that secret from a link. With `null`, it makes a secret (the user chose "start sync", R6). The device then runs one round. |
 | `round` | One round: list, download and merge, write if needed. |
 | `edit` | `add`: strings are added to the device's local state. |
-| `replace-own-file` | The user chooses to replace this device's unreadable file (R3), after which a round runs. |
+| `replace-own-file` | The user chooses to replace this device's unreadable file (R3), after which a round runs. The new file's counter is what the device remembers plus 1, or 1 (R11). |
 | `host` | The host or another device acts. Any of: `putFile` (a file, as above, is written or replaced), `failPut: { status, times }` (the next `times` writes of any file are answered with `status`), `failGet: { status, times }` (the next `times` blob downloads are answered with `status`), `offline`, `tokenRejected`, `rateLimited` (true or false, until changed), `onListing: { nth, putFile }` (after the `nth` listing of the devices directory in the next step, the file appears). |
 
 ## What a runner checks

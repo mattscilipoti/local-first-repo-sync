@@ -130,6 +130,12 @@ being put back.
   the first write is 1. It MUST read its own file's counter before writing, so a device that lost its local storage
   never goes backwards. Counters never exceed 2^53 - 1, so every language can hold them exactly; a reader treats a
   larger value as `malformed`.
+- **Replacing an unreadable own file (R3, R11).** When the user chooses to replace an own file that is
+  `malformed`, `wrong-key` or `damaged`, its counter cannot be read, so the replacement carries
+  `(highest counter the device remembers writing or reading for its own file) + 1`, or 1 if it remembers none
+  (its storage was cleared too). No clock or other source is used. A device that already saw a higher counter in the
+  old file will report a rollback for this device (R12) until the counter passes it; that report is expected
+  here, not a sign of replay, and clears by itself.
 - **Reading (R12).** A reader remembers the highest counter it has seen for each `deviceId`. When a file shows a
   lower counter it reports a **rollback** for that device and keeps its remembered value. It MAY still merge the
   file, which is harmless (§1), but MUST NOT lower the remembered counter and SHOULD NOT treat the device's file
