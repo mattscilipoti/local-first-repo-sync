@@ -17,6 +17,7 @@
  *
  * The host is behind a transport (src/transports/github.js); RepoSync never builds a URL itself.
  */
+import { POLL_INTERVAL_MS, PUSH_DELAY_MS, RATE_LIMIT_UNSTATED_WAIT_MS, RATE_LIMIT_UNSTATED_WAIT_CAP_MS, RATE_LIMIT_WAIT_CAP_MS } from "./timings.js";
 import * as format from "./format.js";
 import { RepoSyncError, isStateFromNewerApp, textFor } from "./errors.js";
 import { devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "./names.js";
@@ -30,14 +31,10 @@ export { RepoSyncError };
 const UNREADABLE = new Set(["wrong-key", "damaged", "malformed"]);
 
 export class RepoSync {
-  static PUSH_DELAY_MS = 10000;
-  static POLL_MS = 60000;
-  // Rate limit (SPEC.md §6, Errors): wait as long as the host said; if it did not say, 1 minute, doubling for each
-  // further rate limit in a row, up to 15 minutes. GitHub warns that carrying on while limited can get an
-  // integration banned, so nothing is sent until then. No wait is longer than an hour (the primary limit resets hourly).
-  static RATE_LIMIT_WAIT_MS = 60000;
-  static RATE_LIMIT_MAX_WAIT_MS = 15 * 60000;
-  static RATE_LIMIT_LONGEST_WAIT_MS = 60 * 60000;
+  // The values come from shared/timings.json, through the generated src/timings.js, so every implementation uses
+  // the same ones. An app may still set these two on the class.
+  static PUSH_DELAY_MS = PUSH_DELAY_MS;
+  static POLL_MS = POLL_INTERVAL_MS;
   static Error = RepoSyncError;
 
   // Everything below is private (#): only the methods documented as API are public, so an app cannot
@@ -647,9 +644,11 @@ export class RepoSync {
   /** After a rate limit: the longer of what the host said and nothing, or a doubling default when it said nothing. */
   #holdOff(error) {
     this.#rateLimitsInARow++;
-    const doubled = RepoSync.RATE_LIMIT_WAIT_MS * 2 ** (this.#rateLimitsInARow - 1);
-    const wait = error.retryAfterMs ?? Math.min(doubled, RepoSync.RATE_LIMIT_MAX_WAIT_MS);
-    this.#rateLimitedUntil = this.#now().getTime() + Math.min(Math.max(wait, 1000), RepoSync.RATE_LIMIT_LONGEST_WAIT_MS);
+    // SPEC.md §6, Errors: the time the host gave; else the unstated wait, doubling for each rate limit in a row up to
+    // its cap. No wait is under a second or over the overall cap. Values: shared/timings.json.
+    const doubled = RATE_LIMIT_UNSTATED_WAIT_MS * 2 ** (this.#rateLimitsInARow - 1);
+    const wait = error.retryAfterMs ?? Math.min(doubled, RATE_LIMIT_UNSTATED_WAIT_CAP_MS);
+    this.#rateLimitedUntil = this.#now().getTime() + Math.min(Math.max(wait, 1000), RATE_LIMIT_WAIT_CAP_MS);
   }
 
   #schedulePush(delay = RepoSync.PUSH_DELAY_MS) {

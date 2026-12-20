@@ -264,7 +264,8 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
   missing permission. GitHub warns that carrying on while limited can get an integration banned, so a device that
   is rate limited SHOULD send no request until the wait is over: the time the host gave (`Retry-After`, else the
   reset time), else 1 minute, doubling for each rate limit in a row up to 15 minutes, and never more than an hour.
-  A round that works clears the count. Local data is never lost meanwhile (§9.9). Further good practice is already
+  A round that works clears the count. The implementations take these numbers (and the poll interval) from one
+  file, `shared/timings.json`, through generated code; this section is the authority, so change it first. Local data is never lost meanwhile (§9.9). Further good practice is already
   part of this format: one request at a time, one write per round, a conditional listing (a `304` does not count
   against the primary limit), and unusable files are not downloaded again.
 
