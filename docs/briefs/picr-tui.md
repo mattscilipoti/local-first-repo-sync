@@ -194,7 +194,8 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 
 ## What is not verified
 
-- Behaviour with states much above 1.5 MB, under sustained rate limiting and with expiring tokens (SPEC.md §6).
+- Behaviour with states much above 1.5 MB and with expiring tokens (SPEC.md §6). Rate limits are handled by the
+  rules in §6 but no real one has been triggered.
 - The Go reference was written with the JavaScript round logic open beside it, so passing the scenarios shows that
   the spec, the vectors and the scenarios are enough to implement the round in Go; it does not show that the prose
   alone would have been. If a step turns out to be underspecified, that is a finding for the owner, not something
@@ -204,6 +205,14 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
   download, the stale-sha refusal), a device starting sync, a state of about 80 KB, and a Go device restarted from its
   storage file with no token that replaces its own file at counter 2 and is then taken over by JavaScript at
   counter 3. It was checked against the JavaScript with opaque state, not picr's real data.
-- Still unchecked on real GitHub: states much above 1.5 MB from Go, sustained rate limiting, expiring tokens, and a
+- Still unchecked on real GitHub: states much above 1.5 MB from Go, a real rate limit, expiring tokens, and a
   repository with no commits for Go (the JavaScript side has that check). Two processes on one store, and
   concurrency within one, are not exercised anywhere.
+
+## Rate limits
+
+The Go `Device` has no clock, so it does not hold off by itself. When a round fails with code `rate-limited`, the
+error's `RetryAfter` (a `time.Duration`) says how long GitHub asked to wait, or is zero if it did not say. The TUI
+should send no round before that, or before 1 minute if zero, doubling for each rate limit in a row up to 15
+minutes (SPEC.md §6, Errors). GitHub warns that carrying on while limited can get a token banned. The JavaScript
+`RepoSync` does this itself and reports `status().retryAt`.

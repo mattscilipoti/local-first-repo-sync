@@ -387,6 +387,8 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 				app.Add(item)
 			}
 			d.MarkChanged()
+		case "wait":
+			// The Go device has no clock and no hold-off: its host decides when a round runs.
 		case "replace-own-file":
 			d.ReplaceOwnFile()
 		case "host":

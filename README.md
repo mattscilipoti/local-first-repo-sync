@@ -53,7 +53,7 @@ import { RepoSync, browserHooks } from "local-first-repo-sync";
 
 const doc = new Y.Doc(); // the app's data
 const sync = new RepoSync({ ...browserHooks(), appId: "my-app", Y, doc, storage: localStorage });
-sync.onChange(() => showStatus(sync.status())); // { state, code, message }
+sync.onChange(() => showStatus(sync.status())); // { state, code, message }; a rate limit adds retryAt (a Date)
 
 // First device: the user chooses "start sync". This creates the key.
 await sync.connect({ repo: "me/my-app-data", token });

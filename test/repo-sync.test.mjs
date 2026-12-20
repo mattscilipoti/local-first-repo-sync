@@ -296,7 +296,8 @@ test("disconnecting forgets the repository, key and token but not the data", asy
 
 test("offline, rate-limited and token-rejected are reported distinctly and recover on their own (§9.9)", async () => {
   const github = new FakeGitHub();
-  const a = device(github);
+  let clock = Date.now();
+  const a = device(github, { now: () => new Date(clock) });
   a.set("writing");
   await a.sync.connect({ repo: REPO, token: TOKEN });
 
@@ -311,6 +312,7 @@ test("offline, rate-limited and token-rejected are reported distinctly and recov
   assert.match(a.sync.status().message, /rate limit/);
 
   github.rateLimited = false;
+  clock += 60_000; // the device waits before asking again (see the rate-limit test below)
   github.token = "github_pat_" + "z".repeat(30); // revoked on GitHub's side
   await a.sync.sync();
   assert.equal(a.sync.status().code, "token-rejected");
@@ -1042,4 +1044,97 @@ test("each write uses a fresh IV from the platform generator unless a test suppl
   // Sealing the same state twice with no IV given is refused: the IV is never defaulted to a fixed value.
   const ctx = { secret: SECRET_X, appId: APP, project: APP, deviceId: "0123456789abcdef", counter: 1, plaintext: new Uint8Array(0) };
   await assert.rejects(format.seal(ctx));
+});
+
+// A rate limit (SPEC.md §6, Errors): recognised in both of GitHub's shapes, waited out for as long as the host said,
+// and not asked again meanwhile, since GitHub warns that carrying on while limited can get an integration banned.
+test("a rate limit is recognised in each shape GitHub uses, and a plain 403 is still a missing permission", async () => {
+  const shapes = [
+    ["primary: 403 with Remaining 0", { status: 403, headers: { "X-RateLimit-Remaining": "0" } }, "rate-limited"],
+    ["secondary: 403 with Retry-After", { status: 403, headers: { "Retry-After": "30" } }, "rate-limited"],
+    ["429 alone", { status: 429, headers: {} }, "rate-limited"],
+    ["403 with neither", { status: 403, headers: {} }, "forbidden"],
+  ];
+  for (const [name, shape, code] of shapes) {
+    const github = new FakeGitHub();
+    const a = device(github);
+    await a.sync.connect({ repo: REPO, token: TOKEN });
+    github.rateLimited = shape;
+    await a.sync.sync();
+    assert.equal(a.sync.status().code, code, name);
+  }
+});
+
+test("a rate-limited device waits as long as the host said, sends nothing meanwhile, then carries on", async () => {
+  const github = new FakeGitHub();
+  let clock = Date.now();
+  const a = device(github, { now: () => new Date(clock) });
+  a.set("one");
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+
+  // Retry-After: 120 seconds.
+  github.rateLimited = { status: 429, headers: { "Retry-After": "120" } };
+  await a.sync.sync();
+  const limited = a.sync.status();
+  assert.equal(limited.code, "rate-limited");
+  assert.equal(limited.retryAt.getTime(), clock + 120_000, "the status says when it will try again");
+
+  github.rateLimited = false;
+  a.set("two");
+  github.calls.length = 0;
+  clock += 119_000;
+  await a.sync.sync();
+  assert.equal(github.calls.length, 0, "no request at all before the wait is over");
+  assert.equal(a.sync.status().code, "rate-limited");
+
+  clock += 1_000;
+  await a.sync.sync();
+  assert.equal(a.sync.status().state, "ok");
+  assert.equal(a.sync.status().retryAt, undefined);
+  assert.ok(github.calls.length > 0);
+});
+
+test("a rate limit with no time given waits 1 minute, doubling each time in a row, to at most 15 minutes", async () => {
+  const github = new FakeGitHub();
+  let clock = Date.now();
+  const a = device(github, { now: () => new Date(clock) });
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  github.rateLimited = true; // 403, Remaining 0, and no reset time
+
+  const waits = [];
+  for (let i = 0; i < 7; i++) {
+    const before = clock;
+    await a.sync.sync();
+    waits.push((a.sync.status().retryAt.getTime() - before) / 60_000);
+    clock = a.sync.status().retryAt.getTime();
+  }
+  assert.deepEqual(waits, [1, 2, 4, 8, 15, 15, 15]);
+
+  // A round that works forgets the count.
+  github.rateLimited = false;
+  await a.sync.sync();
+  assert.equal(a.sync.status().state, "ok");
+  github.rateLimited = true;
+  const before = clock;
+  await a.sync.sync();
+  assert.equal((a.sync.status().retryAt.getTime() - before) / 60_000, 1);
+});
+
+test("the primary limit's reset time is used when no Retry-After is given, and a wait is never over an hour", async () => {
+  const github = new FakeGitHub();
+  const a = device(github);
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  const resetIn = (seconds) => String(Math.floor(Date.now() / 1000) + seconds);
+
+  github.rateLimited = { status: 403, headers: { "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": resetIn(300) } };
+  await a.sync.sync();
+  const wait = a.sync.status().retryAt.getTime() - Date.now();
+  assert.ok(wait > 290_000 && wait <= 300_000, `waits for the reset, about 300 s (was ${wait} ms)`);
+
+  const github2 = new FakeGitHub();
+  const b = device(github2);
+  await b.sync.connect({ repo: REPO, token: TOKEN });
+  github2.rateLimited = { status: 429, headers: { "Retry-After": "999999" } };
+  await b.sync.sync();
+  assert.ok(b.sync.status().retryAt.getTime() - Date.now() <= 3_600_000, "capped at an hour");
 });

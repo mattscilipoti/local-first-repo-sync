@@ -70,7 +70,8 @@ for (const scenario of spec.scenarios) {
   test(`scenario: ${scenario.name} (${scenario.covers.join(", ")})`, async () => {
     const github = new FakeGitHub({ repo, project, noCommits: Boolean(scenario.repo.noCommits), push: scenario.repo.push !== false });
     for (const file of scenario.repo.files) await sealFile(file, github);
-    const d = device(github, { appId, project, state: toyState });
+    let clock = Date.now(); // moved by `wait` steps, for the hold-off after a rate limit
+    const d = device(github, { appId, project, state: toyState, now: () => new Date(clock) });
     const ownId = spec.devices.A;
     const ownName = `${ownId}.bin`;
     d.storage.setItem(`${appId}:device-id`, ownId);
@@ -122,6 +123,7 @@ for (const scenario of spec.scenarios) {
         if (scenario.device.secret) assert.equal(d.sync.joinFromLink(linkFor(spec.secrets[scenario.device.secret], { repo, project })), true);
         result = await outcome(d.sync.connect({ repo, token: TOKEN }));
       } else if (step.op === "round") await d.sync.sync();
+      else if (step.op === "wait") clock += step.seconds * 1000;
       else if (step.op === "edit") for (const item of step.add) d.set(item);
       else if (step.op === "replace-own-file") result = await outcome(d.sync.replaceOwnFile());
       else if (step.op === "host") {

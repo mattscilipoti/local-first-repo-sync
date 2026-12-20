@@ -1540,6 +1540,10 @@
      "rateLimited": false
     },
     {
+     "op": "wait",
+     "seconds": 60
+    },
+    {
      "op": "round",
      "expect": {
       "puts": 1,

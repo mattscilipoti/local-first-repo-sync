@@ -3,9 +3,13 @@
 import { DEFAULT_MESSAGES } from "./messages.js";
 
 export class RepoSyncError extends Error {
-  /** code: a stable key from messages.js; kind: "api" | "network" | "input"; status: the HTTP status, or 0. */
-  constructor(code, message, { status = 0, kind = "api" } = {}) {
+  /**
+   * code: a stable key from messages.js; kind: "api" | "network" | "input"; status: the HTTP status, or 0.
+   * retryAfterMs: for "rate-limited", how long the host said to wait, or null when it did not say.
+   */
+  constructor(code, message, { status = 0, kind = "api", retryAfterMs = null } = {}) {
     super(message);
+    this.retryAfterMs = retryAfterMs;
     this.name = "RepoSyncError";
     this.code = code;
     this.status = status;

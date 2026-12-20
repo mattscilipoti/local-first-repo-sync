@@ -35,6 +35,30 @@ export async function gitBlobSha(bytes, subtle = globalThis.crypto.subtle) {
   return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * GitHub's two rate limits answer alike (docs.github.com, "Rate limits for the REST API"): 403 or 429, and then
+ * either `X-RateLimit-Remaining: 0` (the primary limit, with `X-RateLimit-Reset`) or a `Retry-After` header (the
+ * secondary limit, which sets no Remaining of 0). A 429 is only ever a rate limit. A 403 with neither header is a
+ * missing permission, so it stays "forbidden".
+ */
+function isRateLimit(response) {
+  if (response.status === 429) return true;
+  if (response.status !== 403) return false;
+  return response.headers.get("X-RateLimit-Remaining") === "0" || response.headers.has("Retry-After");
+}
+
+/** How long GitHub said to wait, in milliseconds: `Retry-After` first, else the primary limit's reset time; null if neither. */
+function waitFor(response) {
+  const retryAfter = response.headers.get("Retry-After");
+  if (retryAfter !== null) {
+    const seconds = /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter) : (Date.parse(retryAfter) - Date.now()) / 1000;
+    if (Number.isFinite(seconds)) return Math.max(0, Math.round(seconds * 1000));
+  }
+  const reset = Number(response.headers.get("X-RateLimit-Reset"));
+  if (response.headers.get("X-RateLimit-Reset") !== null && Number.isFinite(reset)) return Math.max(0, reset * 1000 - Date.now());
+  return null;
+}
+
 export class GitHubTransport {
   static host = "github";
 
@@ -73,14 +97,18 @@ export class GitHubTransport {
     return new RepoSyncError(code, this.text(code, details), options);
   }
 
-  /** SPEC.md §6, Errors: 401 token rejected, 403 rate limit or missing permission, 404 missing or no access. */
+  /**
+   * SPEC.md §6, Errors: 401 token rejected, 403 or 429 rate limit, 403 otherwise missing permission, 404 missing or
+   * no access. A rate-limit error carries `retryAfterMs` when GitHub said how long to wait.
+   */
   errorFor(response, action) {
     const status = response.status;
     let code = "host-error";
     if (status === 401) code = "token-rejected";
-    else if (status === 403) code = response.headers.get("X-RateLimit-Remaining") === "0" ? "rate-limited" : "forbidden";
+    else if (isRateLimit(response)) code = "rate-limited";
+    else if (status === 403) code = "forbidden";
     else if (status === 404) code = "not-found";
-    return this.fail(code, { status }, { status, action });
+    return this.fail(code, { status, retryAfterMs: code === "rate-limited" ? waitFor(response) : null }, { status, action });
   }
 
   contents(path, ref) {

@@ -257,8 +257,16 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
   not download it again until its `sha` changes. Otherwise every poll refetches the same bad file.
 - **History** (optional): to read a state as of an older date or commit, list with the contents API's `ref`
   parameter, then download each file by its `sha` as above. A transport without history cannot support "restore as of" recovery.
-- **Errors**: `401` token rejected; `403` with `X-RateLimit-Remaining: 0` rate limit, otherwise missing
-  permission; `404` repository missing or no access; a network failure is "offline", not an error to alarm on.
+- **Errors**: `401` token rejected; `404` repository missing or no access; a network failure is "offline", not
+  an error to alarm on. **Rate limit**: `403` or `429` with `X-RateLimit-Remaining: 0` (the primary limit, with
+  `X-RateLimit-Reset`, epoch seconds) or with a `Retry-After` header (a secondary limit, such as too many writes at
+  once, which does not set Remaining to 0). A `429` is always a rate limit. A `403` with neither header is a
+  missing permission. GitHub warns that carrying on while limited can get an integration banned, so a device that
+  is rate limited SHOULD send no request until the wait is over: the time the host gave (`Retry-After`, else the
+  reset time), else 1 minute, doubling for each rate limit in a row up to 15 minutes, and never more than an hour.
+  A round that works clears the count. Local data is never lost meanwhile (§9.9). Further good practice is already
+  part of this format: one request at a time, one write per round, a conditional listing (a `304` does not count
+  against the primary limit), and unusable files are not downloaded again.
 
 Other git hosts are assumed to be similar and are out of scope until each is checked.
 A repository with no commits at all (created without a README) is common for a first device. There the contents
@@ -266,8 +274,9 @@ API answers `404` ("This repository is empty"), which means nothing is published
 `409`, which means no commit at or before any date. The first write makes the first commit.
 
 `test/real-github.test.mjs` checked the calls above against GitHub on 2026-12-15, including a state of about
-1.5 MB, and a repository with no commits on 2026-12-16. Behaviour with states much above 1.5 MB, under sustained
-rate limiting and with expiring tokens is **unverified**.
+1.5 MB, and a repository with no commits on 2026-12-16. Behaviour with states much above 1.5 MB and with expiring
+tokens is **unverified**. The rate-limit rules above come from GitHub's documentation and are tested against the fake
+host only: no real rate limit has been triggered.
 
 ## 7. Link
 
@@ -398,7 +407,7 @@ the rest. A later successful round clears it. Local data is never lost (§9.9).
 | --- | --- |
 | `network` | The host could not be reached. |
 | `token-rejected` | HTTP 401. |
-| `rate-limited` | HTTP 403 with `X-RateLimit-Remaining: 0`. |
+| `rate-limited` | HTTP 403 or 429 with `X-RateLimit-Remaining: 0`, HTTP 403 with `Retry-After`, or any HTTP 429 (§6, Errors). |
 | `forbidden` | Any other HTTP 403. |
 | `not-found` | HTTP 404 on a call other than listing the devices directory. |
 | `host-error` | Any other unexpected HTTP status. |

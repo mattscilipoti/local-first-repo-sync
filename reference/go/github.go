@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Error carries a stable code (SPEC.md §12) so an app can show its own words. Kind is "api", "network" or "input".
@@ -17,6 +19,9 @@ type Error struct {
 	Kind   string
 	Status int
 	Detail string
+	// RetryAfter, for "rate-limited": how long the host said to wait. Zero when it did not say. The Device does not
+	// wait by itself (it has no clock); the app that calls Round should not call again before this, or a minute.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Detail }
@@ -67,8 +72,10 @@ func errorFor(resp *http.Response, action string) *Error {
 	switch resp.StatusCode {
 	case 401:
 		code = "token-rejected"
-	case 403:
-		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+	case 403, 429:
+		// Both of GitHub's rate limits answer 403 or 429: the primary one with Remaining 0 (and a reset time), the
+		// secondary one with Retry-After. A 429 is only ever a rate limit; a 403 with neither header is a missing permission.
+		if resp.StatusCode == 429 || resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" {
 			code = "rate-limited"
 		} else {
 			code = "forbidden"
@@ -76,7 +83,30 @@ func errorFor(resp *http.Response, action string) *Error {
 	case 404:
 		code = "not-found"
 	}
-	return &Error{Code: code, Status: resp.StatusCode, Detail: fmt.Sprintf("HTTP %d while trying to %s", resp.StatusCode, action)}
+	e := &Error{Code: code, Status: resp.StatusCode, Detail: fmt.Sprintf("HTTP %d while trying to %s", resp.StatusCode, action)}
+	if code == "rate-limited" {
+		e.RetryAfter = retryAfter(resp.Header)
+	}
+	return e
+}
+
+// retryAfter is how long GitHub said to wait: Retry-After first (seconds, or an HTTP date), else the primary limit's
+// X-RateLimit-Reset (epoch seconds); zero if neither is there.
+func retryAfter(h http.Header) time.Duration {
+	if v := strings.TrimSpace(h.Get("Retry-After")); v != "" {
+		if seconds, err := strconv.ParseInt(v, 10, 64); err == nil && seconds >= 0 {
+			return time.Duration(seconds) * time.Second
+		}
+		if when, err := http.ParseTime(v); err == nil {
+			return max(0, time.Until(when))
+		}
+	}
+	if v := h.Get("X-RateLimit-Reset"); v != "" {
+		if epoch, err := strconv.ParseInt(v, 10, 64); err == nil {
+			return max(0, time.Until(time.Unix(epoch, 0)))
+		}
+	}
+	return 0
 }
 
 // Verify checks the repository and token, and refuses a token that cannot write. It reports whether the
