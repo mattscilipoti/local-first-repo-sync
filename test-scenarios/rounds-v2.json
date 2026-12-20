@@ -1923,6 +1923,142 @@
      }
     }
    ]
+  },
+  {
+   "name": "replacing-an-unreadable-own-file-restarts-the-counter-when-nothing-is-remembered",
+   "covers": [
+    "R3",
+    "R11"
+   ],
+   "why": "The unreadable own file's counter cannot be read, so a device with no memory of its own counter (new storage) replaces it with counter 1. Other devices that saw a higher counter report a rollback until it catches up (SPEC.md R11).",
+   "repo": {
+    "files": [
+     {
+      "device": "A",
+      "secret": "S1",
+      "counter": 7,
+      "items": [
+       "x"
+      ],
+      "tamper": "flip-ciphertext-bit"
+     }
+    ]
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-damaged",
+       "canReplace": true
+      }
+     }
+    },
+    {
+     "op": "replace-own-file",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "replacing-an-unreadable-own-file-continues-from-the-counter-the-device-remembers",
+   "covers": [
+    "R3",
+    "R11"
+   ],
+   "why": "The device wrote counter 1 and remembers it. Its own file then becomes unreadable (the counter in it is unknown), and the replacement is one more than what the device remembers.",
+   "repo": {
+    "files": []
+   },
+   "device": {
+    "secret": "S1",
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "ownFile": {
+       "counter": 1,
+       "items": [
+        "a1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "putFile": {
+      "device": "A",
+      "secret": "S1",
+      "counter": 9,
+      "items": [
+       "x"
+      ],
+      "tamper": "flip-ciphertext-bit"
+     }
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "ownFile": "unchanged",
+      "status": {
+       "state": "own-file-unreadable",
+       "code": "own-file-damaged",
+       "canReplace": true
+      }
+     }
+    },
+    {
+     "op": "replace-own-file",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "ownFile": {
+       "counter": 2,
+       "items": [
+        "a1"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
   }
  ]
 }
