@@ -81,7 +81,12 @@ export class FakeGitHub {
     // download: a file's bytes were fetched (by blob sha, as GitHubTransport.read does).
     this.calls.push({ method, path, etag: headers["If-None-Match"], download: method === "GET" && /\/git\/blobs\//.test(path) });
     if (headers.Authorization !== `Bearer ${this.token}`) return this.json(401, {});
-    if (this.rateLimited) return this.json(403, {}, { "X-RateLimit-Remaining": "0" });
+    // true: the primary limit, 403 with Remaining 0 and no time given. Or { status, headers } for another shape, such
+    // as a secondary limit: { status: 429, headers: { "Retry-After": "120" } }.
+    if (this.rateLimited) {
+      const { status = 403, headers: extra = { "X-RateLimit-Remaining": "0" } } = this.rateLimited === true ? {} : this.rateLimited;
+      return this.json(status, {}, extra);
+    }
     if (path === `/repos/${this.repo}`) return this.json(200, { private: this.isPrivate, permissions: { push: this.push } });
     // A repository with no commits: the commits and git data APIs answer 409, the contents API 404.
     if (this.hasNoCommits && (path === `/repos/${this.repo}/commits` || path.startsWith(`/repos/${this.repo}/git/`)))

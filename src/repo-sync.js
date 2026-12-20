@@ -17,6 +17,7 @@
  *
  * The host is behind a transport (src/transports/github.js); RepoSync never builds a URL itself.
  */
+import { POLL_INTERVAL_MS, PUSH_DELAY_MS, RATE_LIMIT_UNSTATED_WAIT_MS, RATE_LIMIT_UNSTATED_WAIT_CAP_MS, RATE_LIMIT_WAIT_CAP_MS } from "./timings.js";
 import * as format from "./format.js";
 import { RepoSyncError, isStateFromNewerApp, textFor } from "./errors.js";
 import { devicesDir, snapshotsOf, validAppId, validProject, validRepo, validSecret, validToken } from "./names.js";
@@ -30,8 +31,10 @@ export { RepoSyncError };
 const UNREADABLE = new Set(["wrong-key", "damaged", "malformed"]);
 
 export class RepoSync {
-  static PUSH_DELAY_MS = 10000;
-  static POLL_MS = 60000;
+  // The values come from shared/timings.json, through the generated src/timings.js, so every implementation uses
+  // the same ones. An app may still set these two on the class.
+  static PUSH_DELAY_MS = PUSH_DELAY_MS;
+  static POLL_MS = POLL_INTERVAL_MS;
   static Error = RepoSyncError;
 
   // Everything below is private (#): only the methods documented as API are public, so an app cannot
@@ -67,6 +70,8 @@ export class RepoSync {
   #error;
   #pushTimer;
   #interval;
+  #rateLimitedUntil = 0; // epoch ms: no request is sent before this
+  #rateLimitsInARow = 0;
   #unsubscribeWake;
   #unsubscribeState;
 
@@ -333,6 +338,8 @@ export class RepoSync {
   }
 
   #resetState() {
+    this.#rateLimitedUntil = 0;
+    this.#rateLimitsInARow = 0;
     this.#etag = null;
     this.#ownSha = null;
     this.#known.clear();
@@ -605,6 +612,8 @@ export class RepoSync {
   /** One round: merge what others published, then publish our changes if there are any (R8). */
   async sync() {
     if (!this.isConfigured()) return;
+    // Held off by a rate limit: send nothing until the time is up (the status keeps saying `rate-limited`).
+    if (this.#now().getTime() < this.#rateLimitedUntil) return;
     if (this.#busy) {
       this.#again = true;
       return;
@@ -615,9 +624,12 @@ export class RepoSync {
       await this.#pull();
       if (this.#dirty && this.#mayWrite()) await this.#push();
       this.#error = null;
+      this.#rateLimitsInARow = 0;
+      this.#rateLimitedUntil = 0;
       this.lastSuccess = this.#now();
     } catch (error) {
       this.#error = error instanceof RepoSyncError ? error : this.#fail("unexpected", {}, { detail: String(error) });
+      if (this.#error.code === "rate-limited") this.#holdOff(this.#error);
     } finally {
       this.#busy = false;
       this.lastAttempt = this.#now();
@@ -627,6 +639,16 @@ export class RepoSync {
         this.#schedulePush(0);
       }
     }
+  }
+
+  /** After a rate limit: the longer of what the host said and nothing, or a doubling default when it said nothing. */
+  #holdOff(error) {
+    this.#rateLimitsInARow++;
+    // SPEC.md §6, Errors: the time the host gave; else the unstated wait, doubling for each rate limit in a row up to
+    // its cap. No wait is under a second or over the overall cap. Values: shared/timings.json.
+    const doubled = RATE_LIMIT_UNSTATED_WAIT_MS * 2 ** (this.#rateLimitsInARow - 1);
+    const wait = error.retryAfterMs ?? Math.min(doubled, RATE_LIMIT_UNSTATED_WAIT_CAP_MS);
+    this.#rateLimitedUntil = this.#now().getTime() + Math.min(Math.max(wait, 1000), RATE_LIMIT_WAIT_CAP_MS);
   }
 
   #schedulePush(delay = RepoSync.PUSH_DELAY_MS) {
@@ -715,6 +737,8 @@ export class RepoSync {
         state: this.#error.kind === "network" ? "offline" : "error",
         code: this.#error.code,
         message: this.#error.message,
+        // When a rate limit lifts: the device sends nothing before then. A Date, as the other times are.
+        ...(this.#error.code === "rate-limited" && this.#rateLimitedUntil ? { retryAt: new Date(this.#rateLimitedUntil) } : {}),
       };
     const ownName = `${settings.deviceId}.bin`;
     const own = this.ownFileProblem();

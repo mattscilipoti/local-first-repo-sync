@@ -1540,6 +1540,10 @@
      "rateLimited": false
     },
     {
+     "op": "wait",
+     "seconds": 60
+    },
+    {
      "op": "round",
      "expect": {
       "puts": 1,
@@ -2052,6 +2056,248 @@
         "a1"
        ]
       },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a-rate-limited-device-sends-nothing-until-the-wait-is-over",
+   "covers": [
+    "§9.9"
+   ],
+   "why": "After a rate limit with no time given, a device waits 1 minute and sends no request at all meanwhile (SPEC.md §6, Errors), even when the host has recovered. Local data is kept.",
+   "repo": {
+    "files": []
+   },
+   "device": {
+    "secret": null,
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "puts": 1,
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "edit",
+     "add": [
+      "a2"
+     ]
+    },
+    {
+     "op": "host",
+     "rateLimited": true
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 0,
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      },
+      "items": [
+       "a1",
+       "a2"
+      ]
+     }
+    },
+    {
+     "op": "host",
+     "rateLimited": false
+    },
+    {
+     "op": "wait",
+     "seconds": 59
+    },
+    {
+     "op": "round",
+     "expect": {
+      "requests": 0,
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      },
+      "items": [
+       "a1",
+       "a2"
+      ]
+     }
+    },
+    {
+     "op": "wait",
+     "seconds": 1
+    },
+    {
+     "op": "round",
+     "expect": {
+      "puts": 1,
+      "ownFile": {
+       "counter": 2,
+       "items": [
+        "a1",
+        "a2"
+       ]
+      },
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "each-rate-limit-in-a-row-doubles-the-wait-and-a-round-that-works-starts-it-again",
+   "covers": [
+    "§9.9"
+   ],
+   "why": "No time given: 1 minute, then 2, then 4 (SPEC.md §6, Errors, up to 15). After a round that works, the next rate limit waits 1 minute again.",
+   "repo": {
+    "files": []
+   },
+   "device": {
+    "secret": null,
+    "items": [
+     "a1"
+    ]
+   },
+   "steps": [
+    {
+     "op": "connect",
+     "expect": {
+      "result": "ok",
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "rateLimited": true
+    },
+    {
+     "op": "round",
+     "expect": {
+      "requests": 1,
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "seconds": 60
+    },
+    {
+     "op": "round",
+     "expect": {
+      "requests": 1,
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "seconds": 119
+    },
+    {
+     "op": "round",
+     "expect": {
+      "requests": 0,
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "seconds": 1
+    },
+    {
+     "op": "round",
+     "expect": {
+      "requests": 1,
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "seconds": 239
+    },
+    {
+     "op": "round",
+     "expect": {
+      "requests": 0,
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "rateLimited": false
+    },
+    {
+     "op": "wait",
+     "seconds": 1
+    },
+    {
+     "op": "round",
+     "expect": {
+      "status": {
+       "state": "ok",
+       "code": "ok"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "rateLimited": true
+    },
+    {
+     "op": "round",
+     "expect": {
+      "requests": 1,
+      "status": {
+       "state": "error",
+       "code": "rate-limited"
+      }
+     }
+    },
+    {
+     "op": "host",
+     "rateLimited": false
+    },
+    {
+     "op": "wait",
+     "seconds": 60
+    },
+    {
+     "op": "round",
+     "expect": {
       "status": {
        "state": "ok",
        "code": "ok"

@@ -1,0 +1,30 @@
+{
+  "about": "The single source for the waits and intervals every implementation of local-first-repo-sync uses by default. Edit it here, then run `npm run timings`: that writes src/timings.js and reference/go/timings.go, which are generated and never edited by hand. Nothing reads this file at run time (the package runs in browsers). SPEC.md section 6 (Errors) is the authority for the rate-limit values; if they change, change SPEC.md first.",
+  "timings": [
+    {
+      "name": "POLL_INTERVAL_MS",
+      "ms": 60000,
+      "why": "How often a running device pulls in the background. A poll with an unchanged ETag is a 304, which GitHub does not count against the primary rate limit."
+    },
+    {
+      "name": "PUSH_DELAY_MS",
+      "ms": 10000,
+      "why": "How long after a local change before a round is scheduled, so a burst of edits makes one write, not many."
+    },
+    {
+      "name": "RATE_LIMIT_UNSTATED_WAIT_MS",
+      "ms": 60000,
+      "why": "The first wait after a rate limit when the host gave no time (no Retry-After, no reset time). It doubles for each rate limit in a row. GitHub's advice for a secondary limit without Retry-After is at least a minute."
+    },
+    {
+      "name": "RATE_LIMIT_UNSTATED_WAIT_CAP_MS",
+      "ms": 900000,
+      "why": "The most the doubling of the unstated wait reaches: 15 minutes. It does not limit a time the host gave."
+    },
+    {
+      "name": "RATE_LIMIT_WAIT_CAP_MS",
+      "ms": 3600000,
+      "why": "The longest any rate-limit wait can be, a host-given time included: an hour, since GitHub's primary limit resets hourly and a longer wait is more likely a wrong header than a real wait."
+    }
+  ]
+}

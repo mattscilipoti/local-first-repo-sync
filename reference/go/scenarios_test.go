@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The Go runner for test-scenarios/rounds-v2.json (see that folder's README for the contract). It owns a small
@@ -44,6 +45,7 @@ type expectation struct {
 	HasSecret              *bool           `json:"hasSecret"`
 	Puts                   *int            `json:"puts"`
 	BlobGets               *int            `json:"blobGets"`
+	Requests               *int            `json:"requests"`
 	RequestsOutsideProject *int            `json:"requestsOutsideProject"`
 	Items                  *[]string       `json:"items"`
 	OwnFile                json.RawMessage `json:"ownFile"`
@@ -53,6 +55,7 @@ type expectation struct {
 type step struct {
 	Op            string                       `json:"op"`
 	Add           []string                     `json:"add"`
+	Seconds       int                          `json:"seconds"`
 	PutFile       *scenarioFile                `json:"putFile"`
 	FailPut       *struct{ Status, Times int } `json:"failPut"`
 	FailGet       *struct{ Status, Times int } `json:"failGet"`
@@ -324,6 +327,11 @@ func snapshotOthers(h *fakeHost, project, own string) string {
 	return strings.Join(parts, "\n")
 }
 
+// fakeClock is the device's time in a scenario: it stands still until a `wait` step moves it.
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
 func TestScenarios(t *testing.T) {
 	spec := loadSpec(t)
 	if len(spec.Scenarios) == 0 {
@@ -349,6 +357,8 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 	app := NewToySet(sc.Device.Items...)
 	own := spec.Devices["A"]
 	d := NewDevice(spec.AppID, own, app, &http.Client{Transport: host})
+	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)} // moved by `wait` steps
+	d.Clock = clock
 	ownName := own + ".bin"
 	ownDir := spec.Project + "/devices"
 	if len(sc.Device.Items) > 0 {
@@ -387,6 +397,8 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 				app.Add(item)
 			}
 			d.MarkChanged()
+		case "wait":
+			clock.now = clock.now.Add(time.Duration(st.Seconds) * time.Second)
 		case "replace-own-file":
 			d.ReplaceOwnFile()
 		case "host":
@@ -458,6 +470,9 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 		}
 		if ex.Puts != nil && puts != *ex.Puts {
 			t.Errorf("%s: %d PUT requests, want %d", where, puts, *ex.Puts)
+		}
+		if ex.Requests != nil && len(host.calls) != *ex.Requests {
+			t.Errorf("%s: %d requests, want %d", where, len(host.calls), *ex.Requests)
 		}
 		if ex.BlobGets != nil && blobGets != *ex.BlobGets {
 			t.Errorf("%s: %d blob downloads, want %d", where, blobGets, *ex.BlobGets)

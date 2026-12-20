@@ -33,6 +33,11 @@ jobs:
         run: |
           node scripts/generate-vectors.mjs
           git diff --exit-code test-vectors/
+      # shared/timings.json is the single source for the waits and intervals; the generated files must match it.
+      - name: Timings regenerate unchanged
+        run: |
+          node scripts/generate-timings.mjs
+          git diff --exit-code src/timings.js reference/go/timings.go
 
   python:
     # The independent second implementation (test/verify_vectors.py); it does not use the JavaScript.

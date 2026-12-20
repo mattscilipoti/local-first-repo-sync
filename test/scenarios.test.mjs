@@ -70,7 +70,8 @@ for (const scenario of spec.scenarios) {
   test(`scenario: ${scenario.name} (${scenario.covers.join(", ")})`, async () => {
     const github = new FakeGitHub({ repo, project, noCommits: Boolean(scenario.repo.noCommits), push: scenario.repo.push !== false });
     for (const file of scenario.repo.files) await sealFile(file, github);
-    const d = device(github, { appId, project, state: toyState });
+    let clock = Date.now(); // moved by `wait` steps, for the hold-off after a rate limit
+    const d = device(github, { appId, project, state: toyState, now: () => new Date(clock) });
     const ownId = spec.devices.A;
     const ownName = `${ownId}.bin`;
     d.storage.setItem(`${appId}:device-id`, ownId);
@@ -122,6 +123,7 @@ for (const scenario of spec.scenarios) {
         if (scenario.device.secret) assert.equal(d.sync.joinFromLink(linkFor(spec.secrets[scenario.device.secret], { repo, project })), true);
         result = await outcome(d.sync.connect({ repo, token: TOKEN }));
       } else if (step.op === "round") await d.sync.sync();
+      else if (step.op === "wait") clock += step.seconds * 1000;
       else if (step.op === "edit") for (const item of step.add) d.set(item);
       else if (step.op === "replace-own-file") result = await outcome(d.sync.replaceOwnFile());
       else if (step.op === "host") {
@@ -144,6 +146,7 @@ for (const scenario of spec.scenarios) {
       if ("result" in expect) assert.equal(result, expect.result, `${where}: result`);
       if ("hasSecret" in expect) assert.equal(Boolean(d.sync.settings?.secret), expect.hasSecret, `${where}: hasSecret`);
       if ("puts" in expect) assert.equal(calls.filter((c) => c.method === "PUT").length, expect.puts, `${where}: PUT requests`);
+      if ("requests" in expect) assert.equal(calls.length, expect.requests, `${where}: requests`);
       if ("blobGets" in expect) assert.equal(calls.filter((c) => c.method === "GET" && /\/git\/blobs\//.test(c.path)).length, expect.blobGets, `${where}: blob downloads`);
       if ("requestsOutsideProject" in expect) assert.equal(calls.filter((c) => c.path.includes("/other-app/")).length, expect.requestsOutsideProject, `${where}: requests outside the project`);
       if (expect.items) assert.deepEqual(d.keys(), expect.items, `${where}: items`);
