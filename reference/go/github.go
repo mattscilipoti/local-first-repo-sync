@@ -67,20 +67,26 @@ func (t *Transport) request(method, path, etag string, body any) (*http.Response
 	return resp, nil
 }
 
+// isRateLimit: both of GitHub's rate limits answer 403 or 429, the primary one with Remaining 0 (and a reset time), the
+// secondary one with Retry-After. A 429 is only ever a rate limit; a 403 with neither header is a missing permission.
+// The JavaScript transport has the same rule in isRateLimit (src/transports/github.js).
+func isRateLimit(resp *http.Response) bool {
+	if resp.StatusCode == 429 {
+		return true
+	}
+	return resp.StatusCode == 403 && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "")
+}
+
 func errorFor(resp *http.Response, action string) *Error {
 	code := "host-error"
-	switch resp.StatusCode {
-	case 401:
+	switch {
+	case resp.StatusCode == 401:
 		code = "token-rejected"
-	case 403, 429:
-		// Both of GitHub's rate limits answer 403 or 429: the primary one with Remaining 0 (and a reset time), the
-		// secondary one with Retry-After. A 429 is only ever a rate limit; a 403 with neither header is a missing permission.
-		if resp.StatusCode == 429 || resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" {
-			code = "rate-limited"
-		} else {
-			code = "forbidden"
-		}
-	case 404:
+	case isRateLimit(resp):
+		code = "rate-limited"
+	case resp.StatusCode == 403:
+		code = "forbidden"
+	case resp.StatusCode == 404:
 		code = "not-found"
 	}
 	e := &Error{Code: code, Status: resp.StatusCode, Detail: fmt.Sprintf("HTTP %d while trying to %s", resp.StatusCode, action)}
