@@ -20,6 +20,7 @@ Run it: `cd reference/go && go test ./...`
 | `format_test.go` | Every positive and negative vector in `test-vectors/v2.json`. |
 | `scenarios_test.go` | The runner for `test-scenarios/rounds-v2.json`, with its own fake of GitHub. |
 | `cmd/interop` | One run of a Go device, driven by `test/interop.test.mjs`, which checks the JavaScript package and this reference against one repository. See below. |
+| `cmd/demo` | A small terminal app for watching a Go device sync through a real private test repository, and for telling a broken sync from a working one (`--selftest` runs two devices in one process). It refuses a public repository or one whose name lacks "test". See its header comment. |
 
 A `Merge` that cannot read a state because it comes from a newer version of the app returns `ErrStateFromNewerApp`,
 having changed nothing: the file is then skipped and reported as `newer-file` (or `own-file-newer`), and the other files
