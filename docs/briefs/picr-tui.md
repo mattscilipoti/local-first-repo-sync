@@ -9,9 +9,9 @@ and merges the other devices' files. Devices need not be online together, and th
 
 **There is no Go library to import, but there is a Go reference to copy from.** The JavaScript package
 (`RepoSync`) cannot be used from Go. What exists for Go is the wire format ([SPEC.md](../../SPEC.md) and the vectors
-in `test-vectors/v2.json`) and [`reference/go/`](../../reference/go/), written from that spec: the format, the
+in `test-vectors/v2.json`) and [`reposync-go/`](../../reposync-go/), written from that spec: the format, the
 GitHub calls, the round rules (R1 to R14) and the status table, standard library only. It passes every vector and
-all 24 round scenarios (`cd reference/go && go test ./...`), so the spec is known to be implementable in Go. It was
+all 24 round scenarios (`cd reposync-go && go test ./...`), so the spec is known to be implementable in Go. It was
 checked at commit `9530641`; **copy from the commit the owner names, and note it** in a comment beside the copy.
 
 It is a reference, not a published library, and not independently security-reviewed. It does not import any
@@ -19,7 +19,13 @@ picr code and has no locking or timers; its persistence is a small `Storage` int
 `internal/reposync/` (or similar), connect it to picr's data and storage, and add what a real app needs. The JavaScript
 is still there to read, but the Go reference is the closer model.
 
-Read this brief, then `reference/go/README.md`, then SPEC.md in full (§1 merge, §2 names, §4 key, §5 file and
+> **Update 2026-12-21 (owner): import it, do not copy it.** The Go code is now a module,
+> `github.com/mattscilipoti/local-first-repo-sync/reposync-go` (it was `reference/go`), which apps import at a pinned
+> commit; [the triplog brief](triplog.md) says how. Where this brief says "copy" a file, read "import the module and
+> use what it exports", and run your own tests against the module's fake and scenarios. This brief's text has not
+> been rewritten for that yet; where the two disagree, the triplog brief's "The Go module" section wins.
+
+Read this brief, then `reposync-go/README.md`, then SPEC.md in full (§1 merge, §2 names, §4 key, §5 file and
 counter, §6 GitHub, §7 link, §8 recovery record, §9 acceptance list, §12 status codes). SPEC.md and the vectors are
 the authority where this brief or the reference is unclear.
 
@@ -58,12 +64,12 @@ These are stored or permanent, so settle them first.
 
 ## What to build
 
-Start from `reference/go/`. Steps 1 to 3 below say what each file already does and what the TUI must still add
+Start from `reposync-go/`. Steps 1 to 3 below say what each file already does and what the TUI must still add
 or check; step 1 comes first because the vectors are the authority and everything else depends on them.
 
 ### 1. The format: copy `format.go` and `names.go`, and check them against the vectors first
 
-- **Copy** `reference/go/format.go` and `names.go` (key and key check by HKDF-SHA-256, `Seal` and `Open`, the five
+- **Copy** `reposync-go/format.go` and `names.go` (key and key check by HKDF-SHA-256, `Seal` and `Open`, the five
   read results `ok`, `malformed`, `newer`, `wrong-key`, `damaged`). Do not rewrite them: the point of the
   reference is that these bytes are already right.
 - **Copy `format_test.go`** and the vectors it loads (`test-vectors/v2.json`, with the commit it came from noted;
@@ -147,7 +153,7 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 - **Status:** one line per state, driven by the code, not by text. SPEC.md §12 lists every code and the order in
   which `status()` chooses one; implement that table exactly. The wording is yours; `src/messages.js` has the
   JavaScript defaults to borrow from.
-- **Recovery record:** `reference/go/record.go` has `BuildRecoveryRecord`, `ParseRecoveryRecord` and `JoinFromRecord`;
+- **Recovery record:** `reposync-go/record.go` has `BuildRecoveryRecord`, `ParseRecoveryRecord` and `JoinFromRecord`;
   copy it with `record_test.go`. Write the record (`JSON()`) to a file the user chooses (mode 0600) and say plainly
   to keep it outside this machine. Restoring refuses an unknown `schema` or `format.version` as
   `record-unsupported` (R9) and a record that contradicts its version as `record-invalid` (R10); both codes are in
@@ -159,7 +165,7 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 ### 6. Tests
 
 - Every vector, as in section 1.
-- **The round scenarios:** copy `reference/go/scenarios_test.go` and run `test-scenarios/rounds-v2.json` (copy it,
+- **The round scenarios:** copy `reposync-go/scenarios_test.go` and run `test-scenarios/rounds-v2.json` (copy it,
   with its README, with the commit noted). It holds its own fake GitHub and the toy app, so it runs unchanged against
   the copied `Device`. Pass every scenario. Also copy `storage_test.go` (restarts: id, connection and counters kept) and, if you implement
   `Storage` yourself, run the same checks against it. Add tests for the locking, if there is a loop.
@@ -167,7 +173,7 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
   file) still passed; that was fixed by giving the device a local edit in those scenarios. For each rule you rely on,
   remove its line in the copy and check that some scenario fails. A rule no test notices is a rule nobody checks.
 - **A cross-language test:** this repository already checks the JavaScript package against the Go reference through
-  one fake repository (`test/interop.test.mjs`, `reference/go/cmd/interop`). The TUI's copy should run the same kind of
+  one fake repository (`test/interop.test.mjs`, `reposync-go/cmd/interop`). The TUI's copy should run the same kind of
   check against picr-web once both use the picr schema: adapt `cmd/interop` to carry picr's real state, and do it by
   hand first against a throwaway private repository on real GitHub, since only that checks the real host.
 - The adapter: idempotent merge, order does not matter, later stamp wins, tombstone survives, unknown schema
@@ -214,6 +220,6 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 The Go `Device` waits by itself after a rate limit: `Sync` sends nothing until the wait is over, and
 `Status().RetryAt` says when (SPEC.md §6, Errors). The wait is the time GitHub gave (`Error.RetryAfter`, when
 `RetryAfterStated`), else 1 minute doubling to 15, and never over an hour; the numbers are in
-`reference/go/timings.go`, generated from `shared/timings.json`. The TUI only has to show the status and keep
+`reposync-go/timings.go`, generated from `shared/timings.json`. The TUI only has to show the status and keep
 calling `Sync` as usual. The device counts the wait in its `Clock`, which defaults to the real time (`SystemClock`);
 set `d.Clock` to your own to test it. No real rate limit has been triggered, so this is checked against the fake host only.

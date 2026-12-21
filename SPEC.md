@@ -188,7 +188,7 @@ no earlier version: an app that finds such files (for example from its own pre-v
 The format does not look inside the state, but the app does, and during an upgrade the devices run different
 versions of it: a device with the newer version writes a state that an older one cannot read. When an app finds
 that a file's state comes from a newer version of the app than its own, it SHOULD say so to the sync, having
-changed nothing (JavaScript: `merge` throws `StateFromNewerAppError`; the Go reference: `Merge` returns
+changed nothing (JavaScript: `merge` throws `StateFromNewerAppError`; the Go package: `Merge` returns
 `ErrStateFromNewerApp`). The device then handles the file as `newer`: it reports "update the app" (§12, row 10, or
 row 4 for its own file), does not merge it, remembers it by its `sha` so it is not downloaded again, **never
 overwrites it if it is its own (R3)**, and carries on with the other files and with its own writes.

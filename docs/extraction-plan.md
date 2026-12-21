@@ -73,6 +73,22 @@ a fallback until the owner deletes them.
    Squirrel Tracks' download bug as part of the swap. Before switching, the owner runs `npm run test:github` here
    and a real two-device sync of Squirrel Tracks on a throwaway repository: the fake cannot show rate-limit
    behaviour, or how the app itself behaves against GitHub.
+8. **Consumers beyond Squirrel Tracks (owner, 2026-12-21).** triplog (the Pixel app first, then its TUI) moves onto
+   sync before picr: [`briefs/triplog.md`](briefs/triplog.md). Both triplog apps are Go over one `core` module (the
+   phone is Kotlin only for the screen, bound with gomobile), so **no Kotlin implementation of the format is needed**
+   and the Go code is the one that matters. The owner chose to **import the Go code as a Go module, not copy it**
+   (this changes `briefs/picr-tui.md`, which still says copy; update it when the module exists). The stored record
+   is named `shift` in the snapshot, though triplog's code still says `Session` (its glossary: a shift holds
+   sessions). Order: the module (below), then triplog's adapter and phone, then the TUI. picr-web and the picr TUI
+   follow, with their briefs.
+   - **The Go module. Done 2026-12-21** (branch `reposync-go-module`): `reference/go` became `reposync-go/`, module
+     `github.com/mattscilipoti/local-first-repo-sync/reposync-go`, package `reposync`. The name follows the Go
+     convention for a project's per-language library (`grpc-go`, `protobuf-go`), which tooling reads as the package
+     name, so importers need no alias. Tags carry the directory (`reposync-go/v0.x.y`); none made yet (owner's
+     approval first). It is now an implementation other programs rely on: AGENTS.md says it must agree with the
+     vectors like the JavaScript. The repository is public, so no Go credentials are needed. Its exported names were
+     not designed as an API; review them before 1.0 (step 6's naming rule). `briefs/picr-tui.md` carries a note that
+     "copy" now means "import" and has not been rewritten.
 
 ## Still open
 

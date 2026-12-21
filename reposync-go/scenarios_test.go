@@ -270,7 +270,7 @@ func (h *fakeHost) serve(w http.ResponseWriter, r *http.Request) {
 
 func loadSpec(t *testing.T) scenarioSpec {
 	t.Helper()
-	raw, err := os.ReadFile("../../test-scenarios/rounds-v2.json")
+	raw, err := os.ReadFile("../test-scenarios/rounds-v2.json")
 	if err != nil {
 		t.Fatal(err)
 	}

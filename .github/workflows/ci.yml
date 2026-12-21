@@ -37,7 +37,7 @@ jobs:
       - name: Timings regenerate unchanged
         run: |
           node scripts/generate-timings.mjs
-          git diff --exit-code src/timings.js reference/go/timings.go
+          git diff --exit-code src/timings.js reposync-go/timings.go
 
   python:
     # The independent second implementation (test/verify_vectors.py); it does not use the JavaScript.

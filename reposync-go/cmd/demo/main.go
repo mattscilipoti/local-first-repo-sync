@@ -35,7 +35,7 @@ import (
 	"sync"
 	"time"
 
-	reposync "github.com/mattscilipoti/local-first-repo-sync/reference/go"
+	reposync "github.com/mattscilipoti/local-first-repo-sync/reposync-go"
 )
 
 // schema starts the app's state (SPEC.md §5: the format never looks inside it, so the app says what version it is).

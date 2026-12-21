@@ -1,11 +1,24 @@
-# Go reference
+# reposync-go
 
-A second implementation of the wire format and the round rules, in Go, written from SPEC.md and checked against
-the same vectors and scenarios as the JavaScript. It exists to prove the spec can be implemented in Go without
-reading the JavaScript, and to give the Go picr app something to copy from. It is **not a published library**, it
-is **not independently security-reviewed**, and it uses only the standard library (Go 1.27).
+The Go implementation of the wire format and the round rules, written from SPEC.md and checked against the same
+vectors and scenarios as the JavaScript. Go apps (triplog, the picr terminal app) import it as a module:
 
-Run it: `cd reference/go && go test ./...`
+```sh
+go get github.com/mattscilipoti/local-first-repo-sync/reposync-go@<commit or tag>
+```
+
+```go
+import "github.com/mattscilipoti/local-first-repo-sync/reposync-go" // package reposync
+```
+
+The directory is named for what it holds, in the way Go projects name their per-language libraries (`grpc-go`,
+`protobuf-go`); tools read the `-go` suffix off and assume the package name `reposync`, so no import alias is
+needed. Its tags carry the directory: `reposync-go/v0.1.0`. It was written first to prove the spec can be implemented
+in Go without reading the JavaScript, and it was not designed as an API, so **expect the exported names to change
+before 1.0**; pin a commit or a tag. It is **not independently security-reviewed**, and it uses only the standard
+library (Go 1.27).
+
+Run it: `cd reposync-go && go test ./...`
 
 | File | What it is |
 | --- | --- |

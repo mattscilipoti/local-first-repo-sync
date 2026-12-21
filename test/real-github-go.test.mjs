@@ -1,4 +1,4 @@
-// The Go reference (reference/go) against the real GitHub API, with a JavaScript device on the other side.
+// The Go reference (reposync-go) against the real GitHub API, with a JavaScript device on the other side.
 // test/real-github.test.mjs checks the JavaScript transport against GitHub; this checks the Go transport, which
 // was written from SPEC.md §6 and so far has met only the fake: the base64 wrapping GitHub sends, the ETag
 // on a listing, the blob download by sha, the 409/422 on a stale sha, and the first write creating a folder.
