@@ -3,16 +3,18 @@
 These apply to every AI model and tool in this repo. Read [README.md](README.md), then [SPEC.md](SPEC.md).
 
 - **The spec and the vectors are the authority.** [SPEC.md](SPEC.md) and `test-vectors/` define the wire format.
-  Code in `reference/` only proves the spec can be implemented; if it disagrees with the vectors, the code is wrong.
+  Code in `reference/` only proves the spec can be implemented. The JavaScript package (`src/`) and the Go package
+  (`reposync-go/`) are implementations that apps depend on. If any of them disagrees with the vectors, the code is wrong.
 - **A vector change is a format change.** Regenerating `test-vectors/*.json` must produce no diff unless the format
   itself changed on purpose. If it did, that needs a new format version and the owner's approval, because every app
   that implements it (JavaScript, Go, Kotlin) has to change too. Never edit a vector by hand.
-- **Two implementations must agree.** `node --test` and `python3 test/verify_vectors.py` both pass before any
+- **Implementations must agree.** `node --test` (which also checks the JavaScript and the Go package against one
+  repository), `cd reposync-go && go test ./...` and `python3 test/verify_vectors.py` all pass before any
   change to the spec, the reference code or the vectors is considered done. Python is deliberately independent of the
-  JavaScript; do not make it import the reference code.
+  JavaScript; do not make it import the JavaScript or the Go code.
 - **Real-GitHub tests run only when a change could need them.** `npm run test:github` writes commits to the test
   repository and takes about a minute, so run it after changes to a transport (`src/transports/`,
-  `reference/go/github.go`), the download or write path, the Go or JavaScript device's round logic, or the
+  `reposync-go/github.go`), the download or write path, the Go or JavaScript device's round logic, or the
   cross-language helper, and not after every edit. Plain `node --test` never runs it. The token comes from the
   devcontainer's environment (`REPO_SYNC_TEST_TOKEN`); never print it or put it in a file. After an interrupted
   run, `npm run clean:test-repo` lists leftovers (add `-- --yes` to remove them).

@@ -18,7 +18,7 @@ import (
 	"os"
 	"time"
 
-	reposync "github.com/mattscilipoti/local-first-repo-sync/reference/go"
+	reposync "github.com/mattscilipoti/local-first-repo-sync/reposync-go"
 )
 
 // bytesApp publishes the bytes it was given and remembers every state it was asked to merge.

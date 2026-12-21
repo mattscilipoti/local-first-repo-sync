@@ -1,4 +1,4 @@
-// Shared by the tests that run the Go reference (reference/go) as a second device: build the helper program
+// Shared by the tests that run the Go reference (reposync-go) as a second device: build the helper program
 // once, run it with a request on standard input, and read what it merged. Test tooling only.
 //
 // Needs Go 1.27 or later. Without it the tests are skipped with a note, so a machine without Go can still run
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import * as Y from "yjs";
 import { keysOfState } from "./helpers.js";
 
-const goDir = new URL("../reference/go/", import.meta.url).pathname;
+const goDir = new URL("../reposync-go/", import.meta.url).pathname;
 export const hex = (b) => Buffer.from(b).toString("hex");
 
 function goVersion() {

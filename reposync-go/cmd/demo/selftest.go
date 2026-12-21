@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	reposync "github.com/mattscilipoti/local-first-repo-sync/reference/go"
+	reposync "github.com/mattscilipoti/local-first-repo-sync/reposync-go"
 )
 
 // checker prints one line per check, so a person sees exactly what held and what did not.

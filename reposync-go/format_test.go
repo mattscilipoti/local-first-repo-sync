@@ -54,7 +54,7 @@ func unhex(t *testing.T, s string) []byte {
 
 func loadVectors(t *testing.T) vectors {
 	t.Helper()
-	raw, err := os.ReadFile("../../test-vectors/v2.json")
+	raw, err := os.ReadFile("../test-vectors/v2.json")
 	if err != nil {
 		t.Fatal(err)
 	}

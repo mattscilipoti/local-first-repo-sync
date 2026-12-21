@@ -1,4 +1,4 @@
-// The JavaScript package and the Go reference (reference/go) against one repository: the fake GitHub, which a JS
+// The JavaScript package and the Go reference (reposync-go) against one repository: the fake GitHub, which a JS
 // device uses in-process and a Go device reaches over HTTP (test/serve-fake.mjs). This is the check that the two
 // implementations agree beyond the vectors and the scenarios: a file one writes, the other reads.
 //

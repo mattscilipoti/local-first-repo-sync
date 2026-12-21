@@ -12,7 +12,7 @@ show_version() {
 
 show_version 'node' node --version
 show_version 'npm' npm --version
-# For the Go runner of the round scenarios (reference/go/); the Go reference needs no modules beyond the standard library.
+# For the Go runner of the round scenarios (reposync-go/); the Go reference needs no modules beyond the standard library.
 show_version 'go' go version
 show_version 'gh' gh --version
 show_version 'git' git --version

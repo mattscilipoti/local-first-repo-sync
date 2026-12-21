@@ -1,5 +1,5 @@
 {
-  "about": "The single source for the waits and intervals every implementation of local-first-repo-sync uses by default. Edit it here, then run `npm run timings`: that writes src/timings.js and reference/go/timings.go, which are generated and never edited by hand. Nothing reads this file at run time (the package runs in browsers). SPEC.md section 6 (Errors) is the authority for the rate-limit values; if they change, change SPEC.md first.",
+  "about": "The single source for the waits and intervals every implementation of local-first-repo-sync uses by default. Edit it here, then run `npm run timings`: that writes src/timings.js and reposync-go/timings.go, which are generated and never edited by hand. Nothing reads this file at run time (the package runs in browsers). SPEC.md section 6 (Errors) is the authority for the rate-limit values; if they change, change SPEC.md first.",
   "timings": [
     {
       "name": "POLL_INTERVAL_MS",

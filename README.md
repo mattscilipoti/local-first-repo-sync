@@ -128,12 +128,12 @@ until it is updated. Adding fields that a reader ignores needs no new schema ide
 ```sh
 npm test                 # node --test, then the vectors checked independently in Python
 npm run vectors          # regenerate test-vectors/; must change nothing unless the format changed
-npm run timings          # regenerate src/timings.js and reference/go/timings.go from shared/timings.json (the one source of waits and intervals)
+npm run timings          # regenerate src/timings.js and reposync-go/timings.go from shared/timings.json (the one source of waits and intervals)
 npm run lint:workflows   # actionlint on .github/workflows (installed by the devcontainer)
 npm run test:github      # against real GitHub: needs REPO_SYNC_TEST_REPO and REPO_SYNC_TEST_TOKEN for a
                          # private repository kept for testing; REPO_SYNC_TEST_EMPTY_REPO, optional, adds a
                          # one-time check of a repository with no commits (see test/real-github.test.mjs).
-                         # Also runs the Go reference against GitHub (test/real-github-go.test.mjs).
+                         # Also runs the Go package against GitHub (test/real-github-go.test.mjs).
                          # Starts with scripts/preflight-github.mjs: lists the resources it will use and fails
                          # early if one is missing or the token cannot write; it writes nothing.
 npm run clean:test-repo  # lists files an interrupted real-GitHub run left under integration/; add `-- --yes` to remove

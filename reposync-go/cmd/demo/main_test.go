@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	reposync "github.com/mattscilipoti/local-first-repo-sync/reference/go"
+	reposync "github.com/mattscilipoti/local-first-repo-sync/reposync-go"
 )
 
 func appWith(ids ...note) *notesApp {

@@ -1,4 +1,4 @@
-// Writes src/timings.js and reference/go/timings.go from shared/timings.json, the single source for these values.
+// Writes src/timings.js and reposync-go/timings.go from shared/timings.json, the single source for these values.
 // Nothing reads the JSON at run time (the package runs in browsers, and Go would need embedding); instead the
 // generated files are committed, and test/timings.test.mjs and CI fail if they differ from what this writes, the
 // same way the test vectors are checked. Run: npm run timings
@@ -29,7 +29,7 @@ export function render() {
     "",
     ...source.timings.flatMap((t) => [comment(t.why, "// "), `const ${goName(t.name)} = ${t.ms} * time.Millisecond`, ""]),
   ].join("\n").trimEnd() + "\n";
-  return { "src/timings.js": js, "reference/go/timings.go": go };
+  return { "src/timings.js": js, "reposync-go/timings.go": go };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
