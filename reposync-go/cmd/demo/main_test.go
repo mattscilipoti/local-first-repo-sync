@@ -20,30 +20,30 @@ func TestMergeIsAUnionThatCanRunTwiceAndInAnyOrder(t *testing.T) {
 	x := appWith(note{ID: "A-1", By: "A", N: 1}, note{ID: "A-2", By: "A", N: 2})
 	y := appWith(note{ID: "B-1", By: "B", N: 1})
 	one, two := newNotesApp(), newNotesApp()
-	for _, s := range [][]byte{x.Encode(), y.Encode(), x.Encode()} {
+	for _, s := range [][]byte{enc(t, x), enc(t, y), enc(t, x)} {
 		if err := one.Merge(s); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, s := range [][]byte{y.Encode(), x.Encode()} {
+	for _, s := range [][]byte{enc(t, y), enc(t, x)} {
 		if err := two.Merge(s); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !reflect.DeepEqual(one.Encode(), two.Encode()) {
-		t.Errorf("order or repetition changed the result:\n%s\n%s", one.Encode(), two.Encode())
+	if !reflect.DeepEqual(enc(t, one), enc(t, two)) {
+		t.Errorf("order or repetition changed the result:\n%s\n%s", enc(t, one), enc(t, two))
 	}
 }
 
 // A state from a newer version of the app is declined with ErrStateFromNewerApp, and changes nothing (SPEC.md §5).
 func TestANewerSchemaIsDeclinedAndChangesNothing(t *testing.T) {
 	a := appWith(note{ID: "A-1", By: "A", N: 1})
-	before := string(a.Encode())
+	before := string(enc(t, a))
 	err := a.Merge([]byte(`{"schema":"repo-sync-demo/2","notes":[{"id":"B-1","by":"B","n":1}]}`))
 	if !errors.Is(err, reposync.ErrStateFromNewerApp) {
 		t.Fatalf("got %v, want ErrStateFromNewerApp", err)
 	}
-	if string(a.Encode()) != before {
+	if string(enc(t, a)) != before {
 		t.Error("a declined state changed the notes")
 	}
 	if err := a.Merge([]byte(`{"schema":"other-app/1"}`)); err == nil || errors.Is(err, reposync.ErrStateFromNewerApp) {
@@ -70,4 +70,14 @@ func TestNextNCarriesOnFromTheHighestOwnNote(t *testing.T) {
 	if got := a.nextN("C"); got != 1 {
 		t.Errorf("nextN(C) = %d, want 1", got)
 	}
+}
+
+// enc is the app's state; the demo's app cannot fail to encode.
+func enc(t *testing.T, a *notesApp) []byte {
+	t.Helper()
+	b, err := a.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

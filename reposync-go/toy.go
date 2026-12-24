@@ -29,10 +29,7 @@ func (t *ToySet) Items() []string {
 	return out
 }
 
-func (t *ToySet) Encode() []byte {
-	b, _ := json.Marshal(t.Items())
-	return b
-}
+func (t *ToySet) Encode() ([]byte, error) { return json.Marshal(t.Items()) }
 
 func (t *ToySet) Merge(state []byte) error {
 	var other []string

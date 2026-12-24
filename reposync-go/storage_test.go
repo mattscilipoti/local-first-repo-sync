@@ -1,7 +1,7 @@
 package reposync
 
 import (
-	"net/http"
+	"github.com/mattscilipoti/local-first-repo-sync/reposync-go/reposynctest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,10 +65,10 @@ func TestFileStorageRefusesADamagedFile(t *testing.T) {
 	}
 }
 
-func openForTest(t *testing.T, st Storage, host *fakeHost) (*Device, *ToySet) {
+func openForTest(t *testing.T, st Storage, host *reposynctest.FakeGitHub) (*Device, *ToySet) {
 	t.Helper()
 	app := NewToySet()
-	d, err := OpenDevice("scn-app", app, &http.Client{Transport: host}, st)
+	d, err := OpenDevice("scn-app", app, host.Client(), st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,17 +77,17 @@ func openForTest(t *testing.T, st Storage, host *fakeHost) (*Device, *ToySet) {
 
 func TestDeviceIDIsKeptForLifeAndIsValid(t *testing.T) {
 	st := NewMemoryStorage()
-	first, _ := openForTest(t, st, newFakeHost("me/sync-data"))
+	first, _ := openForTest(t, st, reposynctest.New("me/sync-data"))
 	if !deviceIDRe.MatchString(first.DeviceID) {
 		t.Fatalf("device id %q", first.DeviceID)
 	}
-	second, _ := openForTest(t, st, newFakeHost("me/sync-data"))
+	second, _ := openForTest(t, st, reposynctest.New("me/sync-data"))
 	if second.DeviceID != first.DeviceID {
 		t.Errorf("a restart changed the device id: %s then %s", first.DeviceID, second.DeviceID)
 	}
 	// A damaged stored id is replaced by a good one, not trusted.
 	st.Set(deviceIDKey("scn-app"), "not-an-id")
-	third, _ := openForTest(t, st, newFakeHost("me/sync-data"))
+	third, _ := openForTest(t, st, reposynctest.New("me/sync-data"))
 	if !deviceIDRe.MatchString(third.DeviceID) {
 		t.Errorf("device id %q", third.DeviceID)
 	}
@@ -96,11 +96,11 @@ func TestDeviceIDIsKeptForLifeAndIsValid(t *testing.T) {
 // The whole point: a restart keeps the connection, so the device syncs again with no link and no token, replaces
 // its own file, and keeps counting from where it was (R11).
 func TestARestartedDeviceSyncsAgainAndKeepsCounting(t *testing.T) {
-	host := newFakeHost("me/sync-data")
+	host := reposynctest.New("me/sync-data")
 	st := NewMemoryStorage()
 
 	d, app := openForTest(t, st, host)
-	if err := d.Connect("me/sync-data", fakeToken); err != nil {
+	if err := d.Connect("me/sync-data", reposynctest.Token); err != nil {
 		t.Fatal(err)
 	}
 	app.Add("one")
@@ -112,7 +112,7 @@ func TestARestartedDeviceSyncsAgainAndKeepsCounting(t *testing.T) {
 	secret := d.Settings().Secret
 	own := d.ownName()
 	counterOf := func() uint64 {
-		_, counter, _ := Open(secret, d.ctx(), host.dirs["scn-app/devices"][own])
+		_, counter, _ := Open(secret, d.ctx(), fileOf(host, "scn-app/devices", own))
 		return counter
 	}
 	if counterOf() != 2 {
@@ -124,7 +124,7 @@ func TestARestartedDeviceSyncsAgainAndKeepsCounting(t *testing.T) {
 	if r.DeviceID != d.DeviceID {
 		t.Fatalf("device id changed: %s -> %s", d.DeviceID, r.DeviceID)
 	}
-	if r.Settings() == nil || r.Settings().Secret != secret || r.Settings().Token != fakeToken {
+	if r.Settings() == nil || r.Settings().Secret != secret || r.Settings().Token != reposynctest.Token {
 		t.Fatalf("settings not restored: %+v", r.Settings())
 	}
 	r.Sync()
@@ -137,36 +137,36 @@ func TestARestartedDeviceSyncsAgainAndKeepsCounting(t *testing.T) {
 	if got := counterOf(); got != 3 {
 		t.Errorf("counter %d after a restart and an edit, want 3: it must go on, not start again", got)
 	}
-	if len(host.dirs["scn-app/devices"]) != 1 {
-		t.Errorf("%d files: the restarted device must replace its own file, not add one", len(host.dirs["scn-app/devices"]))
+	if len(host.Names("scn-app/devices")) != 1 {
+		t.Errorf("%d files: the restarted device must replace its own file, not add one", len(host.Names("scn-app/devices")))
 	}
 }
 
 // R12 across a restart: the highest counter another device wrote is remembered, so a file put back is reported.
 func TestARestartedDeviceStillNoticesAFilePutBack(t *testing.T) {
-	host := newFakeHost("me/sync-data")
+	host := reposynctest.New("me/sync-data")
 	st := NewMemoryStorage()
 	d, _ := openForTest(t, st, host)
-	if err := d.Connect("me/sync-data", fakeToken); err != nil {
+	if err := d.Connect("me/sync-data", reposynctest.Token); err != nil {
 		t.Fatal(err)
 	}
 	secret := d.Settings().Secret
 	other := "bbbbbbbbbbbbbbbb"
 	seal := func(counter uint64) []byte {
-		b, err := Seal(secret, Context{AppID: "scn-app", Project: "scn-app", DeviceID: other}, counter, NewToySet("x").Encode(), make([]byte, ivBytes))
+		b, err := Seal(secret, Context{AppID: "scn-app", Project: "scn-app", DeviceID: other}, counter, mustEncode(t, NewToySet("x")), make([]byte, ivBytes))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return b
 	}
-	host.put("scn-app/devices", other+".bin", seal(5))
+	host.Put("scn-app/devices", other+".bin", seal(5))
 	d.Sync()
 	if len(d.rollbacks) != 0 {
 		t.Fatal("no rollback yet")
 	}
 
 	r, _ := openForTest(t, st, host)
-	host.put("scn-app/devices", other+".bin", seal(3)) // an older valid file put back
+	host.Put("scn-app/devices", other+".bin", seal(3)) // an older valid file put back
 	r.Sync()
 	if !r.rollbacks[other+".bin"] {
 		t.Error("the restarted device forgot counter 5, so it did not report the rollback")
@@ -178,11 +178,11 @@ func TestARestartedDeviceStillNoticesAFilePutBack(t *testing.T) {
 
 func TestStoredConnectionNeedsNoTokenToBeRestored(t *testing.T) {
 	st := NewMemoryStorage()
-	d, _ := openForTest(t, st, newFakeHost("me/sync-data"))
+	d, _ := openForTest(t, st, reposynctest.New("me/sync-data"))
 	if !d.JoinFromLink("#repo=me/sync-data&secret=" + testSecret) {
 		t.Fatal("link refused")
 	}
-	r, _ := openForTest(t, st, newFakeHost("me/sync-data"))
+	r, _ := openForTest(t, st, reposynctest.New("me/sync-data"))
 	if r.Settings() == nil || r.Settings().Token != "" {
 		t.Fatalf("settings %+v", r.Settings())
 	}
@@ -192,10 +192,10 @@ func TestStoredConnectionNeedsNoTokenToBeRestored(t *testing.T) {
 }
 
 func TestDisconnectForgetsTheConnectionButKeepsTheIDAndCounters(t *testing.T) {
-	host := newFakeHost("me/sync-data")
+	host := reposynctest.New("me/sync-data")
 	st := NewMemoryStorage()
 	d, _ := openForTest(t, st, host)
-	if err := d.Connect("me/sync-data", fakeToken); err != nil {
+	if err := d.Connect("me/sync-data", reposynctest.Token); err != nil {
 		t.Fatal(err)
 	}
 	id := d.DeviceID
@@ -220,7 +220,7 @@ func TestADamagedConnectionOrCountersMeanNotSetUpNotACrash(t *testing.T) {
 		st := NewMemoryStorage()
 		st.Set(connectionKey("scn-app"), bad)
 		st.Set(highestCountersKey("scn-app"), bad)
-		d, _ := openForTest(t, st, newFakeHost("me/sync-data"))
+		d, _ := openForTest(t, st, reposynctest.New("me/sync-data"))
 		if d.Settings() != nil {
 			t.Errorf("%q was trusted", bad)
 		}
@@ -229,10 +229,10 @@ func TestADamagedConnectionOrCountersMeanNotSetUpNotACrash(t *testing.T) {
 
 // What is stored is what the JavaScript package stores, so a store means the same in both. No secret in a message.
 func TestStoredValuesUseTheJavaScriptShapes(t *testing.T) {
-	host := newFakeHost("me/sync-data")
+	host := reposynctest.New("me/sync-data")
 	st := NewMemoryStorage()
 	d, _ := openForTest(t, st, host)
-	if err := d.Connect("me/sync-data", fakeToken); err != nil {
+	if err := d.Connect("me/sync-data", reposynctest.Token); err != nil {
 		t.Fatal(err)
 	}
 	conn, _ := st.Get(connectionKey("scn-app"))
@@ -252,11 +252,11 @@ type failingStorage struct{ *MemoryStorage }
 func (failingStorage) Set(string, string) error { return os.ErrPermission }
 
 func TestAFailedSaveIsReportedAndDoesNotStopTheRound(t *testing.T) {
-	host := newFakeHost("me/sync-data")
+	host := reposynctest.New("me/sync-data")
 	st := NewMemoryStorage()
 	d, app := openForTest(t, st, host)
 	d.storage = failingStorage{st}
-	if err := d.Connect("me/sync-data", fakeToken); err != nil {
+	if err := d.Connect("me/sync-data", reposynctest.Token); err != nil {
 		t.Fatal(err)
 	}
 	app.Add("one")
@@ -273,12 +273,12 @@ func TestAFailedSaveIsReportedAndDoesNotStopTheRound(t *testing.T) {
 // R6/R7: the secret a device just made exists only on that device until its first file is written. If the round
 // fails (here the write is refused), a restart must still have that secret, or the first file's key is lost.
 func TestTheSecretMadeByConnectSurvivesAFailedFirstRound(t *testing.T) {
-	host := newFakeHost("me/sync-data")
-	host.failPut.status, host.failPut.times = 500, 1
+	host := reposynctest.New("me/sync-data")
+	host.FailPut.Status, host.FailPut.Times = 500, 1
 	st := NewMemoryStorage()
 	d, app := openForTest(t, st, host)
 	app.Add("one")
-	if err := d.Connect("me/sync-data", fakeToken); err != nil {
+	if err := d.Connect("me/sync-data", reposynctest.Token); err != nil {
 		t.Fatal(err)
 	}
 	made := d.Settings().Secret
@@ -289,4 +289,14 @@ func TestTheSecretMadeByConnectSurvivesAFailedFirstRound(t *testing.T) {
 	if !r.Settings().NewSecretUnwritten {
 		t.Error("it forgot that nothing was written with it yet, so R7 would not be applied to its first write")
 	}
+}
+
+// mustEncode is the state of an app that cannot fail to encode, as the toy app cannot.
+func mustEncode(t *testing.T, a App) []byte {
+	t.Helper()
+	b, err := a.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

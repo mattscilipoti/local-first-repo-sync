@@ -117,15 +117,17 @@ go get github.com/mattscilipoti/local-first-repo-sync/reposync-go@<commit the ow
 - Go finds it without `GOPRIVATE` or credentials. The build that runs `gomobile bind`
   (`phone/android/build-core.sh`) needs network access to the Go module proxy; check that it has it, and if the
   devcontainer needs a change, say what and stop for the rebuild (deliverd's `AGENTS.md`).
-- Do not copy its tests either: run your adapter's tests against the module's fake GitHub and its toy-app scenarios
-  by importing what it exports. If something you need is not exported, stop and describe it for the owner.
+- Do not copy its tests either. The fake GitHub is the package `.../reposync-go/reposynctest` (`reposynctest.New`,
+  `Client()`, `Put`, and switches for offline, rate limiting and failing writes; see its `fake_test.go` for two devices
+  through it), and the toy app is `reposync.ToySet`. If something you need is not exported, stop and describe it for
+  the owner.
 
 ## What to build
 
 ### 1. The adapter, in `triplog/core`
 
 A new package (for example `triplog/core/reposync` or `triplog/sync`) that connects `core.Store` to the package's
-`App` interface (`Encode() []byte`, `Merge([]byte) error`). It holds no network code; the module does the rounds.
+`App` interface (`Encode() ([]byte, error)`, `Merge([]byte) error`). A failed `Encode` must return the error, not an empty snapshot: the round then writes nothing and tries again. It holds no network code; the module does the rounds.
 
 - **`Store` cannot do this yet.** It has no "all rows with their stamps, tombstones included", and no "write this
   row keeping the sender's hlc" for shifts and entries (`PutSession` and `PutEntry` always stamp a new hlc; only
