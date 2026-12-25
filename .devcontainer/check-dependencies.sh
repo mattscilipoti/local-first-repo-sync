@@ -25,4 +25,28 @@ show_version 'python3 cryptography' python3 -c 'import cryptography; print(crypt
 show_version 'actionlint' actionlint -version
 show_version 'shellcheck' sh -c 'shellcheck --version | sed -n 2p'
 
+# The real-GitHub tests (npm run test:github) read these three from the devcontainer's environment, which takes
+# them from variables on the host (devcontainer.json, remoteEnv). An unset host variable arrives here as an empty
+# string, so empty counts as missing. Only whether each is set is printed: the token's value never is.
+missing=()
+for name in REPO_SYNC_TEST_REPO REPO_SYNC_TEST_EMPTY_REPO; do
+  if [ -n "${!name:-}" ]; then
+    printf '==> %-28s%s\n' "$name" "${!name}"
+  else
+    printf '==> %-28sMISSING\n' "$name"
+    missing+=("$name")
+  fi
+done
+if [ -n "${REPO_SYNC_TEST_TOKEN:-}" ]; then
+  printf '==> %-28sset (value not shown)\n' 'REPO_SYNC_TEST_TOKEN'
+else
+  printf '==> %-28sMISSING\n' 'REPO_SYNC_TEST_TOKEN'
+  missing+=(REPO_SYNC_TEST_TOKEN)
+fi
+if [ "${#missing[@]}" -gt 0 ]; then
+  printf '\nMissing: %s\n' "${missing[*]}" >&2
+  printf 'Set the host variables named in .devcontainer/devcontainer.json (remoteEnv), then rebuild the container.\n' >&2
+  exit 1
+fi
+
 printf '\nAll dependency checks passed.\n'
