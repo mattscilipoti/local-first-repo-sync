@@ -62,10 +62,8 @@ type wireState struct {
 	Notes  []note `json:"notes"`
 }
 
-func (a *notesApp) Encode() []byte {
-	s := wireState{Schema: schema, Notes: a.sorted()}
-	b, _ := json.Marshal(s)
-	return b
+func (a *notesApp) Encode() ([]byte, error) {
+	return json.Marshal(wireState{Schema: schema, Notes: a.sorted()})
 }
 
 func (a *notesApp) Merge(state []byte) error {

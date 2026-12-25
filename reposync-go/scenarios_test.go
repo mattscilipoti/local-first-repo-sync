@@ -2,27 +2,22 @@ package reposync
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mattscilipoti/local-first-repo-sync/reposync-go/reposynctest"
 )
 
-// The Go runner for test-scenarios/rounds-v2.json (see that folder's README for the contract). It owns a small
-// fake of GitHub, as test/scenarios.test.mjs does with the JavaScript fake. It does not import the JavaScript
+// The Go runner for test-scenarios/rounds-v2.json (see that folder's README for the contract). It uses the fake of
+// GitHub in reposynctest, as test/scenarios.test.mjs uses the JavaScript fake. It does not import the JavaScript
 // or its fake: the point is a second implementation that agrees.
-
-const fakeToken = "github_pat_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 type scenarioFile struct {
 	Device  string   `json:"device"`
@@ -93,179 +88,6 @@ type scenarioSpec struct {
 	Scenarios []scenario        `json:"scenarios"`
 }
 
-// ── The fake host ───────────────────────────────────────────────────────────
-
-type request struct{ method, path string }
-
-// fakeHost is GitHub as far as SPEC.md §6 uses it. It is an http.RoundTripper, so the device's real HTTP code
-// runs, and it can fail the way a network does (offline) as a handler cannot.
-type fakeHost struct {
-	repo                 string
-	noCommits, readOnly  bool
-	dirs                 map[string]map[string][]byte // devices dir -> file name -> bytes
-	version              int
-	committed            bool
-	offline, rateLimited bool
-	token                string
-	failPut              struct{ status, times int }
-	failGet              struct{ status, times int } // answers the next blob downloads with status
-	onListing            func()
-	onListingNth         int // run onListing after this many listings of a devices directory
-	listings             int
-	calls                []request
-}
-
-func newFakeHost(repo string) *fakeHost {
-	return &fakeHost{repo: repo, dirs: map[string]map[string][]byte{}, token: fakeToken}
-}
-
-func (h *fakeHost) put(dir, name string, b []byte) {
-	if h.dirs[dir] == nil {
-		h.dirs[dir] = map[string][]byte{}
-	}
-	h.dirs[dir][name] = b
-	h.version++
-	h.committed = true
-}
-
-func jsonResponse(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-// wrap60 is how GitHub sends base64: a newline after every 60 characters, the last line included.
-func wrap60(b []byte) string {
-	s := base64.StdEncoding.EncodeToString(b)
-	var out strings.Builder
-	for len(s) > 0 {
-		n := min(60, len(s))
-		out.WriteString(s[:n] + "\n")
-		s = s[n:]
-	}
-	return out.String()
-}
-
-func (h *fakeHost) RoundTrip(r *http.Request) (*http.Response, error) {
-	if h.offline {
-		return nil, errors.New("network down")
-	}
-	h.calls = append(h.calls, request{r.Method, r.URL.Path})
-	rec := httptest.NewRecorder()
-	h.serve(rec, r)
-	return rec.Result(), nil
-}
-
-func (h *fakeHost) serve(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Path
-	if r.Header.Get("Authorization") != "Bearer "+h.token {
-		jsonResponse(w, 401, map[string]string{})
-		return
-	}
-	if h.rateLimited {
-		w.Header().Set("X-RateLimit-Remaining", "0")
-		jsonResponse(w, 403, map[string]string{})
-		return
-	}
-	root := "/repos/" + h.repo
-	if path == root {
-		jsonResponse(w, 200, map[string]any{"private": true, "permissions": map[string]bool{"push": !h.readOnly}})
-		return
-	}
-	if blob := regexp.MustCompile("^" + regexp.QuoteMeta(root) + "/git/blobs/([0-9a-f]{40})$").FindStringSubmatch(path); blob != nil && r.Method == "GET" {
-		if h.failGet.times > 0 {
-			h.failGet.times--
-			jsonResponse(w, h.failGet.status, map[string]string{"message": "server error"})
-			return
-		}
-		for _, files := range h.dirs {
-			for _, b := range files {
-				if gitBlobSHA(b) == blob[1] {
-					jsonResponse(w, 200, map[string]any{"sha": blob[1], "size": len(b), "encoding": "base64", "content": wrap60(b)})
-					return
-				}
-			}
-		}
-		jsonResponse(w, 404, map[string]string{"message": "Not Found"})
-		return
-	}
-	prefix := root + "/contents/"
-	if !strings.HasPrefix(path, prefix) {
-		jsonResponse(w, 404, map[string]string{})
-		return
-	}
-	rest := strings.TrimPrefix(path, prefix)
-	if (rest == "devices" || strings.HasSuffix(rest, "/devices")) && r.Method == "GET" {
-		h.listings++
-		defer func() {
-			if h.onListing != nil && h.listings == h.onListingNth {
-				h.onListing()
-				h.onListing = nil
-			}
-		}()
-		files := h.dirs[rest]
-		// A repository with no commits answers 404 to the contents API, as does a missing folder (§6).
-		if len(files) == 0 || !h.committed {
-			jsonResponse(w, 404, map[string]string{"message": "Not Found"})
-			return
-		}
-		etag := fmt.Sprintf(`"v%d"`, h.version)
-		if r.Header.Get("If-None-Match") == etag {
-			w.WriteHeader(304)
-			return
-		}
-		names := make([]string, 0, len(files))
-		for n := range files {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		var list []map[string]any
-		for _, n := range names {
-			list = append(list, map[string]any{"name": n, "type": "file", "sha": gitBlobSHA(files[n]), "size": len(files[n])})
-		}
-		w.Header().Set("ETag", etag)
-		jsonResponse(w, 200, list)
-		return
-	}
-	at := strings.LastIndex(rest, "/")
-	dir, name := rest[:at], rest[at+1:]
-	switch r.Method {
-	case "PUT":
-		if h.failPut.times > 0 {
-			h.failPut.times--
-			jsonResponse(w, h.failPut.status, map[string]string{"message": "stale"})
-			return
-		}
-		var body struct{ Content, SHA string }
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &body)
-		current, exists := h.dirs[dir][name]
-		if exists && body.SHA != gitBlobSHA(current) {
-			jsonResponse(w, 409, map[string]string{"message": "sha mismatch"})
-			return
-		}
-		if !exists && body.SHA != "" {
-			jsonResponse(w, 422, map[string]string{"message": "sha not needed"})
-			return
-		}
-		b, err := base64.StdEncoding.DecodeString(body.Content)
-		if err != nil {
-			jsonResponse(w, 422, map[string]string{"message": "bad content"})
-			return
-		}
-		h.put(dir, name, b)
-		status := 201
-		if exists {
-			status = 200
-		}
-		jsonResponse(w, status, map[string]any{"content": map[string]string{"sha": gitBlobSHA(b)}})
-	case "DELETE":
-		jsonResponse(w, 200, map[string]any{}) // never expected: the runner fails the scenario if one arrives
-	default:
-		jsonResponse(w, 404, map[string]string{})
-	}
-}
-
 // ── The runner ──────────────────────────────────────────────────────────────
 
 func loadSpec(t *testing.T) scenarioSpec {
@@ -313,18 +135,25 @@ func sealFile(t *testing.T, spec scenarioSpec, f scenarioFile) (dir, name string
 }
 
 // snapshotOthers is every file but this device's own, so a change to anyone else's file shows (R1).
-func snapshotOthers(h *fakeHost, project, own string) string {
+func snapshotOthers(h *reposynctest.FakeGitHub, project, own string) string {
 	var parts []string
-	for dir, files := range h.dirs {
-		for name, b := range files {
+	for _, dir := range h.Dirs() {
+		for _, name := range h.Names(dir) {
 			if dir == project+"/devices" && name == own {
 				continue
 			}
+			b, _ := h.File(dir, name)
 			parts = append(parts, dir+"/"+name+":"+hex.EncodeToString(b))
 		}
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "\n")
+}
+
+// fileOf is the bytes of one file in the fake, or nil.
+func fileOf(h *reposynctest.FakeGitHub, dir, name string) []byte {
+	b, _ := h.File(dir, name)
+	return b
 }
 
 // fakeClock is the device's time in a scenario: it stands still until a `wait` step moves it.
@@ -343,20 +172,19 @@ func TestScenarios(t *testing.T) {
 }
 
 func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
-	host := newFakeHost(spec.Repo)
-	host.noCommits = sc.Repo.NoCommits
-	host.readOnly = sc.Repo.Push != nil && !*sc.Repo.Push
+	host := reposynctest.New(spec.Repo)
+	host.ReadOnly = sc.Repo.Push != nil && !*sc.Repo.Push
 	for _, f := range sc.Repo.Files {
 		dir, name, b := sealFile(t, spec, f)
-		host.put(dir, name, b)
+		host.Put(dir, name, b)
 	}
 	if sc.Repo.NoCommits {
-		host.committed = false
+		host.ClearCommits()
 	}
 
 	app := NewToySet(sc.Device.Items...)
 	own := spec.Devices["A"]
-	d := NewDevice(spec.AppID, own, app, &http.Client{Transport: host})
+	d := NewDevice(spec.AppID, own, app, host.Client())
 	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)} // moved by `wait` steps
 	d.Clock = clock
 	ownName := own + ".bin"
@@ -369,9 +197,9 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 	others := snapshotOthers(host, spec.Project, ownName)
 	for i, st := range sc.Steps {
 		where := fmt.Sprintf("step %d (%s)", i+1, st.Op)
-		host.calls = nil
-		host.listings = 0
-		before := append([]byte(nil), host.dirs[ownDir][ownName]...)
+		host.ClearRequests()
+		ownBytes, _ := host.File(ownDir, ownName)
+		before := append([]byte(nil), ownBytes...)
 		result := "ok"
 
 		switch st.Op {
@@ -382,7 +210,7 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 					t.Fatalf("%s: the link was refused", where)
 				}
 			}
-			if err := d.Connect(spec.Repo, fakeToken); err != nil {
+			if err := d.Connect(spec.Repo, reposynctest.Token); err != nil {
 				var e *Error
 				if errors.As(err, &e) {
 					result = e.Code
@@ -404,33 +232,33 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 		case "host":
 			if st.PutFile != nil {
 				dir, name, b := sealFile(t, spec, *st.PutFile)
-				host.put(dir, name, b)
+				host.Put(dir, name, b)
 			}
 			if st.FailPut != nil {
-				host.failPut.status, host.failPut.times = st.FailPut.Status, st.FailPut.Times
+				host.FailPut.Status, host.FailPut.Times = st.FailPut.Status, st.FailPut.Times
 			}
 			if st.FailGet != nil {
-				host.failGet.status, host.failGet.times = st.FailGet.Status, st.FailGet.Times
+				host.FailGet.Status, host.FailGet.Times = st.FailGet.Status, st.FailGet.Times
 			}
 			if st.OnListing != nil {
-				host.onListingNth = st.OnListing.Nth
+				host.OnListingNth = st.OnListing.Nth
 				file := st.OnListing.PutFile
-				host.onListing = func() {
+				host.OnListing = func() {
 					dir, name, b := sealFile(t, spec, file)
-					host.put(dir, name, b)
+					host.Put(dir, name, b)
 					others = snapshotOthers(host, spec.Project, ownName) // the host did this, not the device
 				}
 			}
 			if st.Offline != nil {
-				host.offline = *st.Offline
+				host.Offline = *st.Offline
 			}
 			if st.RateLimited != nil {
-				host.rateLimited = *st.RateLimited
+				host.RateLimited = *st.RateLimited
 			}
 			if st.TokenRejected != nil {
-				host.token = fakeToken
+				host.Token = reposynctest.Token
 				if *st.TokenRejected {
-					host.token = "rejected"
+					host.Token = "rejected"
 				}
 			}
 			others = snapshotOthers(host, spec.Project, ownName)
@@ -440,17 +268,17 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 
 		// Every step: nothing is deleted, and no file but this device's own changed (R1).
 		puts, blobGets, outside := 0, 0, 0
-		for _, c := range host.calls {
-			if c.method == "DELETE" {
+		for _, c := range host.Requests() {
+			if c.Method == "DELETE" {
 				t.Errorf("%s: a delete was sent", where)
 			}
-			if c.method == "PUT" {
+			if c.Method == "PUT" {
 				puts++
 			}
-			if c.method == "GET" && strings.Contains(c.path, "/git/blobs/") {
+			if c.Method == "GET" && strings.Contains(c.Path, "/git/blobs/") {
 				blobGets++
 			}
-			if strings.Contains(c.path, "/other-app/") {
+			if strings.Contains(c.Path, "/other-app/") {
 				outside++
 			}
 		}
@@ -471,8 +299,8 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 		if ex.Puts != nil && puts != *ex.Puts {
 			t.Errorf("%s: %d PUT requests, want %d", where, puts, *ex.Puts)
 		}
-		if ex.Requests != nil && len(host.calls) != *ex.Requests {
-			t.Errorf("%s: %d requests, want %d", where, len(host.calls), *ex.Requests)
+		if ex.Requests != nil && len(host.Requests()) != *ex.Requests {
+			t.Errorf("%s: %d requests, want %d", where, len(host.Requests()), *ex.Requests)
 		}
 		if ex.BlobGets != nil && blobGets != *ex.BlobGets {
 			t.Errorf("%s: %d blob downloads, want %d", where, blobGets, *ex.BlobGets)
@@ -501,9 +329,9 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 	}
 }
 
-func checkOwnFile(t *testing.T, where string, spec scenarioSpec, d *Device, host *fakeHost, dir, name string, before []byte, want json.RawMessage) {
+func checkOwnFile(t *testing.T, where string, spec scenarioSpec, d *Device, host *reposynctest.FakeGitHub, dir, name string, before []byte, want json.RawMessage) {
 	t.Helper()
-	stored, exists := host.dirs[dir][name]
+	stored, exists := host.File(dir, name)
 	var keyword string
 	if json.Unmarshal(want, &keyword) == nil {
 		switch keyword {

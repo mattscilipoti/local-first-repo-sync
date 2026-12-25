@@ -31,7 +31,8 @@ Run it: `cd reposync-go && go test ./...`
 | `storage_test.go` | Restarts: id kept, connection and counters restored, rollback still noticed, secret made by `Connect` survives a failed first round, damaged stores, file modes. |
 | `record_test.go` | The record and link: every refusal and its code, restoring, and links that round trip. |
 | `format_test.go` | Every positive and negative vector in `test-vectors/v2.json`. |
-| `scenarios_test.go` | The runner for `test-scenarios/rounds-v2.json`, with its own fake of GitHub. |
+| `reposynctest/` | The fake of GitHub, as a package apps import for their own sync tests (`reposynctest.New(repo)`, `Client()`, `Put`, and switches for offline, a rate limit, a refused token, a failing write or download). Its test shows two devices converging through it. It imports nothing from `reposync`. |
+| `scenarios_test.go` | The runner for `test-scenarios/rounds-v2.json`, on that fake. |
 | `cmd/interop` | One run of a Go device, driven by `test/interop.test.mjs`, which checks the JavaScript package and this reference against one repository. See below. |
 | `cmd/demo` | A small terminal app for watching a Go device sync through a real private test repository, and for telling a broken sync from a working one (`--selftest` runs two devices in one process). It refuses a public repository or one whose name lacks "test". See its header comment. |
 
@@ -43,7 +44,7 @@ After a rate limit the `Device` sends nothing until the wait is over and reports
 It counts the wait in its `Clock`, an interface whose default, `SystemClock`, is the real time, so a test can move time
 by setting `d.Clock`. The wait values are in `timings.go`, generated from `shared/timings.json`.
 
-An app supplies its own `App` (encode its whole state, merge another's) and calls `MarkChanged` after its own
+An app supplies its own `App` (`Encode() ([]byte, error)`, its whole state, where an error writes nothing and fails the round as `unexpected`, so a failed read is never published as an empty state; and `Merge`, another device's state) and calls `MarkChanged` after its own
 edits and never after a merge (R8). `OpenDevice(appID, app, client, storage)` keeps the device id, the secret, the
 token and the highest counters in a `Storage`, and restores them at the next start; `NewDevice` keeps nothing. The
 `FileStorage` file holds the secret and the token: it is created 0600, so keep it out of backups you do not trust,

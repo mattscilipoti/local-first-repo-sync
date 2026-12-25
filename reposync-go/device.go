@@ -26,7 +26,11 @@ var ErrStateFromNewerApp = errors.New("the state comes from a newer version of t
 // into it. The merge must be idempotent, commutative and associative (SPEC.md §1). The format never looks
 // inside the state, so the app should start it with its own schema identifier (§5).
 type App interface {
-	Encode() []byte
+	// Encode returns the whole state. An error means the app could not produce it (a database that would not
+	// read, say): nothing is written, the round fails as `unexpected`, and the change stays pending for the next
+	// round. Never return a partial or empty state in place of an error: it would be sealed and published, and
+	// other devices would merge it.
+	Encode() ([]byte, error)
 	Merge(state []byte) error
 }
 
@@ -404,7 +408,11 @@ func (d *Device) push() error {
 	for attempt := 0; attempt < 2; attempt++ {
 		// R11: one more than the highest counter written, or read from our own file in pull.
 		counter := d.highest[d.highestKey(d.DeviceID)] + 1
-		content, err := Seal(d.settings.Secret, d.ctx(), counter, d.App.Encode(), d.newIV())
+		state, err := d.App.Encode()
+		if err != nil {
+			return &Error{Code: "unexpected", Detail: "encoding the state: " + err.Error()}
+		}
+		content, err := Seal(d.settings.Secret, d.ctx(), counter, state, d.newIV())
 		if err != nil {
 			return &Error{Code: "unexpected", Detail: err.Error()}
 		}

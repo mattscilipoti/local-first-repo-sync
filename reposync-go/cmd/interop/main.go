@@ -27,7 +27,7 @@ type bytesApp struct {
 	received [][]byte
 }
 
-func (a *bytesApp) Encode() []byte { return a.state }
+func (a *bytesApp) Encode() ([]byte, error) { return a.state, nil }
 
 func (a *bytesApp) Merge(state []byte) error {
 	a.received = append(a.received, append([]byte(nil), state...))

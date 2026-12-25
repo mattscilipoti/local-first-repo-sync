@@ -106,7 +106,7 @@ reference does **not** do, and the TUI must:
   can miss one. Keep one process per store: there is no lock.
 - **Lock and schedule.** `Device` is for one goroutine. If the TUI runs a background loop, put one lock around
   `Sync`, the edits that call `MarkChanged`, and `Status`. R8 still holds: an idle poll writes nothing.
-- **Connect the app.** `Device` takes an `App` with `Encode() []byte` and `Merge([]byte) error`. Section 4 below is
+- **Connect the app.** `Device` takes an `App` with `Encode() ([]byte, error)` and `Merge([]byte) error` (an error writes nothing and fails the round). Section 4 below is
   picr's. Call `MarkChanged()` after the TUI's own edits and **never after a merge** (R8).
 - **Check what you copied still holds.** The reference's rules, for the TUI to keep:
   - Only this device's own file is ever written, and nothing is ever deleted (R1).
