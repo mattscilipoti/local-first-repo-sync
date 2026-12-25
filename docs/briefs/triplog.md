@@ -108,11 +108,12 @@ the `reposync-go/` directory of this repository, which is public. It was `refere
 do not copy it:
 
 ```sh
-go get github.com/mattscilipoti/local-first-repo-sync/reposync-go@<commit the owner names>
+go get github.com/mattscilipoti/local-first-repo-sync/reposync-go@v0.2.0
 ```
 
-- **Pin a commit** (a pseudo-version) until the owner tags one; tags for it are `reposync-go/v0.x.y`. Note the commit
-  in the README beside the dependency. Its exported names were not designed as an API and may change before 1.0, so
+- **Pin the tag** `reposync-go/v0.2.0` (see [triplog-update-v0.2.0.md](triplog-update-v0.2.0.md): `Encode` returns an
+  error, and the fake GitHub is the package `reposynctest`). Tags are `reposync-go/v0.x.y`. Note the version in the README
+  beside the dependency. Its exported names were not designed as an API and may change before 1.0, so
   take updates deliberately and read the changes.
 - Go finds it without `GOPRIVATE` or credentials. The build that runs `gomobile bind`
   (`phone/android/build-core.sh`) needs network access to the Go module proxy; check that it has it, and if the
