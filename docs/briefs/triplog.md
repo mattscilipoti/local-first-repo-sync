@@ -34,8 +34,8 @@ Go file does and what an app must add, and this brief does not repeat it.
 
 ## Decisions already made (owner)
 
-- **The Go package is imported as a Go module**, not copied (see "The Go module"). Pin it to a commit the owner
-  names, and note the commit in `go.mod`'s comment or the README.
+- **The Go package is imported as a Go module**, not copied (see "The Go module"). Pin it to the tag
+  `reposync-go/v0.2.0`, and note the version in `go.mod`'s comment or the README.
 - **`appId`: `triplog`.** It is part of the key and cannot change without a migration (SPEC.md §2).
 - **The stored record is a shift.** In `core`, `Session` is the record of a shift (GLOSSARY.md: the log starts, and
   later ends). A *session* in the glossary is a business stretch inside a shift, which analysis derives and nothing
