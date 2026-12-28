@@ -22,7 +22,7 @@ func TestTwoDevicesConvergeThroughTheFake(t *testing.T) {
 	a.MarkChanged()
 	a.Sync()
 
-	if !b.JoinFromLink(a.SyncLink("https://example.org/app")) {
+	if joined, _ := b.JoinFromLink(a.SyncLink("https://example.org/app"), false); !joined {
 		t.Fatal("device B could not join from A's link")
 	}
 	if err := b.Connect("me/sync-data", reposynctest.Token); err != nil {

@@ -85,10 +85,13 @@ type Device struct {
 	skip         map[string]skipped // unusable files not to download again
 	rollbacks    map[string]bool
 	highest      map[string]uint64 // device id -> highest counter written or read (R11, R12)
-	dirty        bool
-	replaceOwn   bool
-	lastErr      *Error
-	succeeded    bool
+	// dirty: this device has changes not yet written to its own file. It is saved (see setDirty), because an edit
+	// made offline must still be published after a restart. Only a successful write clears it.
+	dirty      bool
+	lastPush   time.Time
+	replaceOwn bool
+	lastErr    *Error
+	succeeded  bool
 
 	// After a rate limit the device sends no request until rateLimitedUntil (SPEC.md §6, Errors).
 	rateLimitedUntil time.Time
@@ -117,7 +120,9 @@ func (d *Device) resetState() {
 	d.newer = map[string]bool{}
 	d.skip = map[string]skipped{}
 	d.rollbacks = map[string]bool{}
-	d.replaceOwn, d.lastErr, d.succeeded, d.dirty = false, nil, false, false
+	d.replaceOwn, d.lastErr, d.succeeded = false, nil, false
+	// Not dirty: forgetting what was read from a repository does not publish anything.
+	d.lastPush = time.Time{}
 	d.rateLimitedUntil, d.rateLimitsInARow = time.Time{}, 0
 }
 
@@ -129,7 +134,16 @@ func (d *Device) Settings() *Settings { return d.settings }
 
 // MarkChanged tells the device that the app changed its own state, so the next round writes. The app calls it
 // after its own edits and never after a merge (R8).
-func (d *Device) MarkChanged() { d.dirty = true }
+func (d *Device) MarkChanged() { d.setDirty(true) }
+
+// HasUnpublishedChanges says whether this device has changes it has not yet written to its own file. Status cannot
+// say: it answers for the whole repository, and can report another device's unusable file while this device's own
+// write went through. Saved across restarts when the device has storage (OpenDevice).
+func (d *Device) HasUnpublishedChanges() bool { return d.dirty }
+
+// LastPush is when this device last wrote its own file, by its Clock. Zero until it has, since this start or the
+// last change of connection.
+func (d *Device) LastPush() time.Time { return d.lastPush }
 
 func (d *Device) ctx() Context {
 	return Context{AppID: d.AppID, Project: d.settings.Project, DeviceID: d.DeviceID}
@@ -150,22 +164,31 @@ func (d *Device) newSecret() (string, error) {
 var tokenRe = regexp.MustCompile(`^[A-Za-z0-9_]{20,}$`)
 
 // JoinFromLink takes the secret and repository from a sync link (§7): the whole link or just its "#..." part.
-// It reports whether the link was valid. The token is never in a link.
-func (d *Device) JoinFromLink(link string) bool {
+// joined is false for a link that is not valid. The token is never in a link.
+//
+// It refuses (link-replaces-connection) when this device is already set up with a different repository, project or
+// key, unless replaceConnection is true: the old key may exist nowhere else, and without it the files already in the
+// repository cannot be read. The app asks the user, then calls again with replaceConnection.
+func (d *Device) JoinFromLink(link string, replaceConnection bool) (joined bool, err error) {
 	if i := strings.Index(link, "#"); i >= 0 {
 		link = link[i+1:]
 	}
 	q, err := url.ParseQuery(link)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	repo, secret, project := q.Get("repo"), q.Get("secret"), q.Get("project") // no project: the repository root
 	host := q.Get("host")
 	if (host != "" && host != "github") || !validRepo(repo) || !validSecret(secret) || !validProject(project) {
-		return false
+		return false, nil
 	}
-	if s := d.settings; s != nil && s.Repo == repo && s.Secret == secret && s.Project == project {
-		return true
+	if s := d.settings; s != nil {
+		if s.Repo == repo && s.Secret == secret && s.Project == project {
+			return true, nil
+		}
+		if !replaceConnection {
+			return false, refuse("link-replaces-connection", "the link would replace this device's connection")
+		}
 	}
 	token := ""
 	if d.settings != nil && d.settings.Repo == repo {
@@ -174,14 +197,14 @@ func (d *Device) JoinFromLink(link string) bool {
 	d.resetState()
 	d.settings = &Settings{Repo: repo, Project: project, Secret: secret, Token: token}
 	d.saveConnection()
-	return true
+	return true, nil
 }
 
 // Connect is the user entering a repository and token. It is the one explicit action that may make a new secret
 // (R6), and it refuses to when the repository already holds snapshots this device could not read (R5). It then
 // runs the first round. Errors in that round are not returned: they are the Status.
 //
-// Connect starts the device afresh, so a MarkChanged made before it is forgotten: announce edits after it.
+// Changes not yet published stay marked (HasUnpublishedChanges), so the first round writes them.
 func (d *Device) Connect(repo, token string) error {
 	repo, token = strings.TrimSpace(repo), strings.TrimSpace(token)
 	if !validRepo(repo) {
@@ -274,7 +297,7 @@ func (d *Device) pull() error {
 	}
 	d.ownSHA = own
 	if own == "" {
-		d.dirty = true // this device has published nothing yet
+		d.setDirty(true) // this device has published nothing yet
 	}
 	d.unreadable = map[string]Outcome{}
 	d.newer = map[string]bool{}
@@ -320,7 +343,7 @@ func (d *Device) pull() error {
 		if d.recordCounter(ctx.DeviceID, counter) {
 			d.rollbacks[f.Name] = true
 			if f.Name == d.ownName() {
-				d.dirty = true // our own file went back: publishing again with a higher counter repairs it
+				d.setDirty(true) // our own file went back: publishing again with a higher counter repairs it
 			}
 		} else {
 			delete(d.rollbacks, f.Name)
@@ -343,7 +366,7 @@ func (d *Device) pull() error {
 	if d.replaceOwn {
 		if _, ok := d.unreadable[d.ownName()]; ok {
 			delete(d.unreadable, d.ownName())
-			d.dirty = true
+			d.setDirty(true)
 		}
 	}
 	return nil
@@ -443,7 +466,8 @@ func (d *Device) push() error {
 			d.settings.NewSecretUnwritten = false
 			d.saveConnection()
 		}
-		d.dirty = false
+		d.setDirty(false)
+		d.lastPush = d.Clock.Now()
 		d.replaceOwn = false
 		return nil
 	}
@@ -499,7 +523,7 @@ func (d *Device) ReplaceOwnFile() {
 	case Damaged, Malformed, WrongKey:
 		d.replaceOwn = true
 		delete(d.unreadable, d.ownName())
-		d.dirty = true
+		d.setDirty(true)
 		d.Sync()
 		d.replaceOwn = false
 	}

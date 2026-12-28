@@ -124,8 +124,10 @@ func main() {
 		if req.Project != "" {
 			link += "&project=" + req.Project
 		}
-		if !d.JoinFromLink(link) {
-			fail(fmt.Errorf("the link was refused"))
+		if joined, err := d.JoinFromLink(link, false); err != nil {
+			fail(err)
+		} else if !joined {
+			fail(fmt.Errorf("the link is not valid"))
 		}
 	}
 	out := answer{Result: "ok"}

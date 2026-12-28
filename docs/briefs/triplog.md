@@ -35,7 +35,7 @@ Go file does and what an app must add, and this brief does not repeat it.
 ## Decisions already made (owner)
 
 - **The Go package is imported as a Go module**, not copied (see "The Go module"). Pin it to the tag
-  `reposync-go/v0.2.0`, and note the version in `go.mod`'s comment or the README.
+  `reposync-go/v0.3.0`, and note the version in `go.mod`'s comment or the README.
 - **`appId`: `triplog`.** It is part of the key and cannot change without a migration (SPEC.md §2).
 - **The stored record is a shift.** In `core`, `Session` is the record of a shift (GLOSSARY.md: the log starts, and
   later ends). A *session* in the glossary is a business stretch inside a shift, which analysis derives and nothing
@@ -108,11 +108,12 @@ the `reposync-go/` directory of this repository, which is public. It was `refere
 do not copy it:
 
 ```sh
-go get github.com/mattscilipoti/local-first-repo-sync/reposync-go@v0.2.0
+go get github.com/mattscilipoti/local-first-repo-sync/reposync-go@v0.3.0
 ```
 
-- **Pin the tag** `reposync-go/v0.2.0` (see [triplog-update-v0.2.0.md](triplog-update-v0.2.0.md): `Encode` returns an
-  error, and the fake GitHub is the package `reposynctest`). Tags are `reposync-go/v0.x.y`. Note the version in the README
+- **Pin the tag** `reposync-go/v0.3.0` (see [triplog-update-v0.3.0.md](triplog-update-v0.3.0.md): a link no longer
+  replaces a connection by itself, and `OpenFileStorage` takes a lock; `Encode` returns an error, and the fake GitHub
+  is the package `reposynctest`). Tags are `reposync-go/v0.x.y`. Note the version in the README
   beside the dependency. Its exported names were not designed as an API and may change before 1.0, so
   take updates deliberately and read the changes.
 - Go finds it without `GOPRIVATE` or credentials. The build that runs `gomobile bind`
@@ -155,7 +156,8 @@ A new package (for example `triplog/core/reposync` or `triplog/sync`) that conne
   all writes already pass (the `write` function in `sqlite.go`), with a flag the merge sets, so a merge cannot
   announce itself. A second program writing the same database file (scanin, the review app) is a change this
   process did not make: do not guess. State what you chose and why.
-- **Concurrency.** `Device` is for one goroutine and the module has no lock. The apps keep a lock around `Sync`, the
+- **Concurrency.** `Device` is for one goroutine and has no lock of its own (`OpenFileStorage` locks
+  only the storage file, against a second writer). The apps keep a lock around `Sync`, the
   edits and `Status`. SQLite is opened by several programs on the TUI side (`OpenSQLiteAs`); the adapter must work
   with that, and the doc says what it relies on.
 

@@ -72,9 +72,9 @@ export const linkFor = (secret, { repo = REPO, project = APP } = {}) =>
   `#${new URLSearchParams(project ? { repo, project, secret } : { repo, secret })}`;
 
 /** guest opens host's link, then enters a token. */
-export async function join(host, guest, token = TOKEN) {
+export async function join(host, guest, token = TOKEN, linkOptions) {
   const link = host.sync.syncLink("https://example.org/");
-  assert.equal(guest.sync.joinFromLink(link.slice(link.indexOf("#"))), true);
+  assert.equal(guest.sync.joinFromLink(link.slice(link.indexOf("#")), linkOptions), true);
   await guest.sync.connect({ repo: REPO, token });
 }
 

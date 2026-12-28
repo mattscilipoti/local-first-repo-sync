@@ -123,7 +123,8 @@ Use the package's README example as the pattern.
 - **Set up:** repository `owner/name` and a fine-grained token limited to that repository with
   "Contents: Read and write". Warn if the repository is public (`connect()` resolves to `{ private }`).
 - **Another device:** show the sync link (`syncLink(baseUrl)`) to copy; on the other device, open it
-  (`joinFromLink(location.hash)`) and enter a token.
+  (`joinFromLink(location.hash)`) and enter a token. It throws `link-replaces-connection` on a device that syncs
+  under another key: ask, then pass `{ replaceConnection: true }`.
 - **Status:** show `status()`. Key the UI off `code`, not the English text, and replace texts through the
   `messages` option if the app's wording differs. The codes include `this-device-key`, `keys-differ`,
   `other-device-key`, `repo-has-data` and `record-replaces-connection`.
