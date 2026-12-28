@@ -21,12 +21,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compare pinned versions with the newest supported
         id: check
-        continue-on-error: true
+        # The script's exit code is a bit mask (see its header): 1 = behind, 2 = a lookup failed. Behind is
+        # reported as an issue and does not fail the job; a failed lookup fails the job (last step), because
+        # a check that could not look must not read as a pass.
         run: |
-          set -o pipefail
+          set +e
           bash .devcontainer/check-versions.sh | tee report.txt
+          code="${PIPESTATUS[0]}"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
       - name: Open or update an issue when behind
-        if: steps.check.outcome == 'failure'
+        if: steps.check.outputs.code == '1' || steps.check.outputs.code == '3'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -38,6 +43,11 @@ jobs:
             gh issue create --label devcontainer-versions \
               --title "Devcontainer language versions are behind" --body-file report.txt
           fi
+      - name: Fail when a version lookup failed
+        if: steps.check.outputs.code == '2' || steps.check.outputs.code == '3'
+        run: |
+          echo "A version lookup failed (no network or an API error); see the report above." >&2
+          exit 1
 
   scan:
     runs-on: ubuntu-latest
