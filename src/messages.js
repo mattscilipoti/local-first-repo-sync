@@ -29,6 +29,9 @@ export const DEFAULT_MESSAGES = {
   "repo-has-data":
     "This repository already holds data from another device, which this device can't read without that device's sync link. Open the sync link from a device that already syncs, or restore from a recovery record. (Or use a new, empty repository or project.)",
 
+  "link-replaces-connection":
+    "This device already syncs with a different repository or key. Opening this link would replace that connection, and the current key may not be saved anywhere else.",
+
   // Recovery records (SPEC.md §8)
   "record-unsupported": "That recovery record can't be used by this app version.",
   "record-wrong-app": "That recovery record belongs to a different app.",

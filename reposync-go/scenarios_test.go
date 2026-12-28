@@ -189,9 +189,7 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 	d.Clock = clock
 	ownName := own + ".bin"
 	ownDir := spec.Project + "/devices"
-	if len(sc.Device.Items) > 0 {
-		d.MarkChanged()
-	}
+	// device.items is state the device already holds, not an edit it has to announce: no MarkChanged here.
 	// The IV is fixed by neither the scenario nor the app: it stays random here, as R14 requires.
 
 	others := snapshotOthers(host, spec.Project, ownName)
@@ -206,7 +204,7 @@ func runScenario(t *testing.T, spec scenarioSpec, sc scenario) {
 		case "connect":
 			if sc.Device.Secret != nil {
 				link := "#repo=" + spec.Repo + "&project=" + spec.Project + "&secret=" + spec.Secrets[*sc.Device.Secret]
-				if !d.JoinFromLink(link) {
+				if joined, _ := d.JoinFromLink(link, false); !joined {
 					t.Fatalf("%s: the link was refused", where)
 				}
 			}

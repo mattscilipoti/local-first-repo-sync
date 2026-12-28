@@ -149,7 +149,12 @@ func (d *Device) JoinFromRecord(raw []byte, replaceConnection bool) error {
 	if s != nil && !same && !replaceConnection {
 		return refuse("record-replaces-connection", "restoring would replace this device's connection")
 	}
-	if !d.JoinFromLink("#" + linkParams(rec.Repo, rec.Project, rec.Secret)) {
+	// replaceConnection is passed on: the refusal above has already decided, with the record's own code.
+	joined, err := d.JoinFromLink("#"+linkParams(rec.Repo, rec.Project, rec.Secret), replaceConnection)
+	if err != nil {
+		return err
+	}
+	if !joined {
 		return refuse("record-invalid", "the record could not be used as a link")
 	}
 	// JoinFromLink starts afresh when the key changes; resume if a token is still known.

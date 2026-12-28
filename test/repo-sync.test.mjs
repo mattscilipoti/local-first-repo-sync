@@ -431,7 +431,7 @@ test("the own-file message says whether this device's key or the file is at faul
   await a.sync.connect({ repo: REPO, token: TOKEN });
 
   // B moves to a third key: it can read nothing, its own file included.
-  b.sync.joinFromLink(linkFor(SECRET_Y));
+  b.sync.joinFromLink(linkFor(SECRET_Y), { replaceConnection: true });
   await b.sync.sync();
   let status = b.sync.status();
   assert.equal(status.state, "own-file-unreadable");
@@ -439,7 +439,7 @@ test("the own-file message says whether this device's key or the file is at faul
   assert.equal(status.code, "key-mismatch");
 
   // B takes A's key: A's file reads, only B's own old file is stale.
-  b.sync.joinFromLink(linkFor(SECRET_Z));
+  b.sync.joinFromLink(linkFor(SECRET_Z), { replaceConnection: true });
   await b.sync.sync();
   status = b.sync.status();
   assert.equal(status.canReplace, true);
@@ -839,7 +839,7 @@ test("rollback counters survive moving to another project and back, and the olde
   // Meanwhile A's older file is put back. Coming back, B must still know A had reached 2.
   github.files.set(aName, { ...old });
   github.version++;
-  await join(a, b);
+  await join(a, b, TOKEN, { replaceConnection: true });
   assert.equal(b.sync.status().code, "rollback", "the first project's counters were kept");
   assert.equal(highestRemembered(b, a), 2);
 
@@ -875,7 +875,8 @@ test("a device that joined with a mistyped secret writes nothing, and writes onc
   assert.equal(github.files.size, 2, "nor on a later round");
 
   // With the right link, its key reads the others' files, and it publishes on that round.
-  assert.equal(c.sync.joinFromLink(goodLink), true);
+  assert.throws(() => c.sync.joinFromLink(goodLink), { code: "link-replaces-connection" });
+  assert.equal(c.sync.joinFromLink(goodLink, { replaceConnection: true }), true);
   await c.sync.connect({ repo: REPO, token: TOKEN });
   assert.equal(github.files.size, 3);
   assert.equal(c.sync.status().state, "ok");
@@ -1137,4 +1138,41 @@ test("the primary limit's reset time is used when no Retry-After is given, and a
   github2.rateLimited = { status: 429, headers: { "Retry-After": "999999" } };
   await b.sync.sync();
   assert.ok(b.sync.status().retryAt.getTime() - Date.now() <= 3_600_000, "capped at an hour");
+});
+
+test("a link does not replace a set-up device's connection unasked (§9.15)", async () => {
+  const github = new FakeGitHub();
+  const a = device(github);
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  const before = a.sync.settings;
+  for (const link of [
+    linkFor(SECRET_X),
+    linkFor(before.secret, { project: "elsewhere" }),
+    linkFor(before.secret, { repo: "other/repo" }),
+  ]) {
+    assert.throws(() => a.sync.joinFromLink(link), { code: "link-replaces-connection" }, link);
+    assert.deepEqual(a.sync.settings, before, link);
+  }
+  assert.equal(a.sync.joinFromLink(a.sync.syncLink("https://example.org/")), true, "its own link");
+  assert.equal(a.sync.joinFromLink(linkFor(SECRET_X), { replaceConnection: true }), true);
+  assert.equal(a.sync.settings.secret, SECRET_X);
+});
+
+test("a change not yet published is still marked after a restart", async () => {
+  const github = new FakeGitHub();
+  const a = device(github);
+  await a.sync.connect({ repo: REPO, token: TOKEN });
+  github.offline = true;
+  a.set("typed offline");
+  await a.sync.sync();
+  assert.equal(a.sync.hasUnpublishedChanges, true);
+  a.sync.stop();
+
+  github.offline = false;
+  const again = new RepoSync({ appId: APP, Y, doc: a.doc, storage: a.storage, fetch: github.fetch, backgroundSync: false });
+  assert.equal(again.hasUnpublishedChanges, true);
+  await again.start();
+  assert.equal(again.hasUnpublishedChanges, false);
+  assert.ok(again.lastPush, "it wrote");
+  again.stop();
 });

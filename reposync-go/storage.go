@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
 
 // Storage is where a device keeps what must survive a restart: its connection (repository, project, secret,
-// token), its device id and the highest counters it has seen (SPEC.md §2, R11, R12). It is a small string
+// token), its device id, the highest counters it has seen (SPEC.md §2, R11, R12) and whether it has changes to publish. It is a small string
 // store, the same shape as the browser's localStorage that the JavaScript package uses, so the keys and values
 // below are the same in both.
 //
@@ -28,6 +29,9 @@ type Storage interface {
 func connectionKey(appID string) string      { return appID + ":sync-connection" } // holds the secret and the token
 func deviceIDKey(appID string) string        { return appID + ":device-id" }
 func highestCountersKey(appID string) string { return appID + ":highest-counters" }
+func unpublishedChangesKey(appID string) string {
+	return appID + ":unpublished-changes"
+}
 
 // MemoryStorage keeps everything in memory: for tests, and for an app that does not want to remember anything.
 type MemoryStorage struct{ values map[string]string }
@@ -43,16 +47,69 @@ func (m *MemoryStorage) Remove(key string) error       { delete(m.values, key); 
 // out of backups it does not trust, version control and logs.
 //
 // Each save writes a temporary file and renames it over the real one, then syncs the folder, so a crash leaves the
-// old file or the new one, never half of one, and a save that returned is not undone by a power cut. Use one process per file: there is no lock, and two processes would overwrite each
-// other's changes.
+// old file or the new one, never half of one, and a save that returned is not undone by a power cut.
+//
+// One opener at a time may write: it holds the whole file in memory and rewrites all of it, so two would undo each
+// other's changes (a disconnect, say, would be reversed by the other's next save). OpenFileStorage takes a lock on
+// "<path>.lock" and Close releases it; the lock also ends with the process. The lock is on a second file because
+// each save replaces the storage file itself. It is taken on Linux (Android too), macOS (iOS too), the BSDs and
+// Windows; elsewhere nothing is locked. The Windows lock is untested.
 type FileStorage struct {
-	path   string
-	values map[string]string
+	path     string
+	values   map[string]string
+	lock     io.Closer // nil when read-only or closed
+	readOnly bool
 }
 
-// OpenFileStorage loads the file, or starts empty if it does not exist yet. A file that exists but cannot be read
+// ErrStorageInUse: another opener, in this process or another, holds the storage file.
+var ErrStorageInUse = errors.New("the storage file is in use by another process")
+
+// ErrStorageNotWritable: the storage was opened read-only, or has been closed.
+var ErrStorageNotWritable = errors.New("the storage file is not open for writing")
+
+// OpenFileStorage locks and loads the file, or starts empty if it does not exist yet. A file that exists but cannot be read
 // or parsed is an error, not an empty store: carrying on would overwrite the device's secret and counters.
 func OpenFileStorage(path string) (*FileStorage, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := lockFile(path + ".lock") // before reading, so what is read cannot be changed under us
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	s, err := readFileStorage(path)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	s.lock = lock
+	return s, nil
+}
+
+// OpenFileStorageReadOnly loads the file without the lock, for a command that only looks (a status line) while
+// another process has it open. It is a copy taken now; Set and Remove fail. OpenDevice needs a stored device id
+// here, since it cannot save a new one.
+func OpenFileStorageReadOnly(path string) (*FileStorage, error) {
+	s, err := readFileStorage(path)
+	if err != nil {
+		return nil, err
+	}
+	s.readOnly = true
+	return s, nil
+}
+
+// Close releases the lock. Set and Remove fail afterwards.
+func (s *FileStorage) Close() error {
+	s.readOnly = true
+	if s.lock == nil {
+		return nil
+	}
+	err := s.lock.Close()
+	s.lock = nil
+	return err
+}
+
+func readFileStorage(path string) (*FileStorage, error) {
 	s := &FileStorage{path: path, values: map[string]string{}}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -70,11 +127,17 @@ func OpenFileStorage(path string) (*FileStorage, error) {
 func (s *FileStorage) Get(key string) (string, bool) { v, ok := s.values[key]; return v, ok }
 
 func (s *FileStorage) Set(key, value string) error {
+	if s.readOnly {
+		return ErrStorageNotWritable
+	}
 	s.values[key] = value
 	return s.save()
 }
 
 func (s *FileStorage) Remove(key string) error {
+	if s.readOnly {
+		return ErrStorageNotWritable
+	}
 	delete(s.values, key)
 	return s.save()
 }

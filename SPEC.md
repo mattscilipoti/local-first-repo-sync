@@ -251,7 +251,8 @@ All calls use the REST API with `Authorization: Bearer <token>`, `Accept: applic
   can meet this only while the device that shared it has not yet written, and that device writes on its first
   round, so waiting is right.
 - **Round**: list, download new files and merge, then write only if local state changed since the last write or
-  this device has no file yet. A device MUST NOT write on an idle poll (**R8**). Pull on start, on becoming visible and when the
+  this device has no file yet. A device that keeps its connection across restarts SHOULD keep "changed since the last
+  write" too, or an edit made offline waits for the next one. A device MUST NOT write on an idle poll (**R8**). Pull on start, on becoming visible and when the
   network returns; a poll of about a minute and a write delay of about ten seconds are what the first app uses.
 - **Unusable files**: remember a file found `wrong-key`, `damaged`, `malformed` or `newer` by its `sha`, report it, and do
   not download it again until its `sha` changes. Otherwise every poll refetches the same bad file.
@@ -286,6 +287,10 @@ host only: no real rate limit has been triggered.
 ```
 
 `project` is omitted when empty and `host` when it is `github`. A link with no `project` means the repository root.
+A device already set up with a different (repository, project, `secret`) MUST NOT replace it from a link without the
+user's confirmation (`link-replaces-connection`, §12): the old key may exist nowhere else, and without it the files
+already in the repository cannot be read.
+
 The link carries the key, so anyone holding it and read access to the repository
 can decrypt. It never carries the token or the `appId`. On a phone the same fields can travel in a QR code.
 
@@ -350,6 +355,8 @@ Each item names the rules it tests.
 14. A file whose state the app declines as coming from a newer version of the app is handled like a `newer` file:
     reported, skipped without merging, never overwritten if it is this device's own, and it holds back neither the
     other files nor this device's own writes (§5, R3).
+15. A link for a different repository, project or key leaves a set-up device's connection unchanged until the user
+    confirms (§7).
 
 ## 10. Threat model
 
@@ -394,6 +401,7 @@ Reported when the user asks for something and it is refused or fails. The operat
 | `invalid-project` | `project` breaks the §2 form. |
 | `invalid-token` | The token does not look like a GitHub token. |
 | `repo-has-data` | The devices directory holds snapshots and this device has no secret for them (R5), or a device that created its secret found another device's file before its first write (R7). |
+| `link-replaces-connection` | Joining from a link would replace this device's existing (repository, project, secret) and the user has not confirmed. |
 | `record-unsupported` | A recovery record with a `schema` or `format.version` this implementation does not know (R9). |
 | `record-invalid` | A recovery record that is known but malformed, or whose fields contradict its version (R10). |
 | `record-wrong-app` | A recovery record whose `app` is not this app's `appId`. |

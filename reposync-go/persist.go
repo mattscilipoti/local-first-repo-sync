@@ -30,6 +30,8 @@ func OpenDevice(appID string, app App, client *http.Client, storage Storage) (*D
 	d.storage = storage
 	d.loadConnection()
 	d.loadCounters()
+	saved, _ := storage.Get(unpublishedChangesKey(appID))
+	d.dirty = saved == "true"
 	return d, nil
 }
 
@@ -43,13 +45,31 @@ func (d *Device) remember(err error) {
 	}
 }
 
-// Disconnect forgets the repository, secret and token on this device. The device id and the counters stay, so
-// joining again does not leave a stray file and a replayed file is still noticed. The app's own data is untouched.
+// Disconnect forgets the repository, secret and token on this device. The device id, the counters and the mark of
+// unpublished changes stay, so joining again does not leave a stray file, a replayed file is still noticed and no
+// edit is forgotten. The app's own data is untouched.
 func (d *Device) Disconnect() {
 	d.resetState()
 	d.settings = nil
 	if d.storage != nil {
 		d.remember(d.storage.Remove(connectionKey(d.AppID)))
+	}
+}
+
+// setDirty records whether there are changes not yet written, and saves it when it changes: the key is present
+// ("true") while there are, and absent otherwise.
+func (d *Device) setDirty(dirty bool) {
+	if d.dirty == dirty {
+		return
+	}
+	d.dirty = dirty
+	if d.storage == nil {
+		return
+	}
+	if dirty {
+		d.remember(d.storage.Set(unpublishedChangesKey(d.AppID), "true"))
+	} else {
+		d.remember(d.storage.Remove(unpublishedChangesKey(d.AppID)))
 	}
 }
 

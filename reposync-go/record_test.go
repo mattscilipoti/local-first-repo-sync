@@ -20,7 +20,7 @@ func connected(t *testing.T, project string) *Device {
 	if project != "" {
 		link += "&project=" + project
 	}
-	if !d.JoinFromLink(link) {
+	if joined, _ := d.JoinFromLink(link, false); !joined {
 		t.Fatal("link refused")
 	}
 	return d
@@ -181,7 +181,7 @@ func TestSyncLinkRoundTrips(t *testing.T) {
 			t.Error("a link never carries a token or the appId")
 		}
 		joined := NewDevice("scn-app", "cccccccccccccccc", NewToySet(), &http.Client{})
-		if !joined.JoinFromLink(link) || *joined.Settings() != *d.Settings() {
+		if ok, _ := joined.JoinFromLink(link, false); !ok || *joined.Settings() != *d.Settings() {
 			t.Errorf("joining %q gave %+v, want %+v", link, joined.Settings(), d.Settings())
 		}
 	}

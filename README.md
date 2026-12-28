@@ -60,7 +60,7 @@ await sync.connect({ repo: "me/my-app-data", token });
 const link = sync.syncLink(location.href); // open this on the other devices; it carries the key, not the token
 
 // Another device: open the link, then enter that device's own token.
-sync.joinFromLink(location.href);
+sync.joinFromLink(location.href); // throws "link-replaces-connection" on a device that syncs under another key
 await sync.connect({ repo: "me/my-app-data", token });
 
 // Every later visit: resume.
@@ -70,6 +70,27 @@ sync.start();
 Each device needs a fine-grained GitHub token for that one repository, with **Contents: Read and write**. Use a
 private repository. The secret in the link is the key: anyone with the link and read access to the repository
 can decrypt. Save a recovery record (`buildRecoveryRecord`) somewhere outside the browser.
+
+A link for a different repository, project or key never replaces a connection by itself: catch
+`link-replaces-connection`, ask the user, then call `joinFromLink(link, { replaceConnection: true })`. The status
+`this-device-key` (a mistyped link) is one case where the user will want to.
+
+`sync.hasUnpublishedChanges` says whether this device has written its changes, whatever `status()` says about other
+devices' files. It is saved, so it survives a reload. Changes are noticed only between `start()` and `stop()`.
+
+### Advice for apps
+
+Found while the first Go app was being built; none of these is something the library can do for you.
+
+- **Status during a round:** keep a copy the screen can read, so it never waits for the lock a round holds.
+- **Storage location:** name the storage after the database it belongs to, or test and real data can share one
+  connection.
+- **New token:** offer a way to enter it. `connect` with the same repository keeps the key.
+- **Uninstall:** on a phone it deletes the key. Warn first, and require a recovery record or a second synced device.
+- **Secrets in logs:** filter tokens, `secret=` in links, `"secret":` and `local-first-recovery/` in a record's JSON,
+  and the `Secret:` line of its text form.
+- **Forms:** keep what was typed when the user switches away to copy a link or token.
+- **Merged changes:** keep the selection by id across a reload, or the next key can hit another row.
 
 ### An app that does not use Yjs
 

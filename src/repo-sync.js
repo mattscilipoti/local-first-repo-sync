@@ -104,6 +104,7 @@ export class RepoSync {
       connection: `${appId}:sync-connection`, // repo, project, secret, token: never log or export it
       deviceId: `${appId}:device-id`,
       highestCounters: `${appId}:highest-counters`,
+      unpublishedChanges: `${appId}:unpublished-changes`, // "true" while there are changes not yet written
     };
     // The app's data, as three functions (see yjsState for the Yjs case). Give either `state`, or `Y` and `doc`.
     if (state && (Y || doc)) throw new Error("RepoSync takes either `state`, or `Y` and `doc`, not both.");
@@ -130,7 +131,7 @@ export class RepoSync {
     this.#running = false;
     this.#busy = false;
     this.#again = false;
-    this.#dirty = false;
+    this.#dirty = this.#savedDirty(); // an edit made offline must still be published after a restart
     this.#changeCount = 0;
     this.#etag = null;
     this.#ownSha = null;
@@ -279,8 +280,14 @@ export class RepoSync {
     return `${baseUrl}#${new URLSearchParams(params)}`;
   }
 
-  /** Join from a sync link: the whole link, or only its "#..." part (location.hash). True when it was valid. */
-  joinFromLink(link) {
+  /**
+   * Join from a sync link: the whole link, or only its "#..." part (location.hash). False when it is not valid.
+   *
+   * Throws (code "link-replaces-connection") when this device is already set up with a different repository,
+   * project or key, unless replaceConnection is true: the old key may exist nowhere else, and without it the files
+   * already in the repository cannot be read. The app asks the user, then calls again with replaceConnection.
+   */
+  joinFromLink(link, { replaceConnection = false } = {}) {
     const text = String(link || "");
     const params = new URLSearchParams(text.includes("#") ? text.slice(text.indexOf("#") + 1) : text);
     const repo = params.get("repo");
@@ -290,6 +297,7 @@ export class RepoSync {
     if (host !== "github" || !validRepo(repo) || !validSecret(secret) || !validProject(project)) return false;
     const existing = this.settings;
     if (existing?.repo === repo && existing.secret === secret && existing.project === project) return true;
+    if (existing && !replaceConnection) throw this.#fail("link-replaces-connection", { kind: "input" });
     this.stop();
     this.#resetState();
     this.#save({ repo, project, secret, token: existing?.repo === repo ? existing.token : null });
@@ -323,7 +331,8 @@ export class RepoSync {
       existing?.repo === parsed.repo && existing.project === parsed.project && existing.secret === parsed.secret;
     if (existing && !sameConnection && !replaceConnection) throw this.#fail("record-replaces-connection", { kind: "input" });
     const params = { repo: parsed.repo, project: parsed.project, secret: parsed.secret };
-    if (!this.joinFromLink(`#${new URLSearchParams(params)}`)) throw this.#fail("record-invalid", { kind: "input" });
+    // replaceConnection is passed on: the refusal above has already decided, with the record's own code.
+    if (!this.joinFromLink(`#${new URLSearchParams(params)}`, { replaceConnection })) throw this.#fail("record-invalid", { kind: "input" });
     // joinFromLink stops sync when the key changes; resume if we still have a token.
     if (this.isConfigured()) this.start();
     return true;
@@ -353,7 +362,27 @@ export class RepoSync {
     this.lastPull = null;
     this.lastPush = null;
     this.lastLocalChange = null;
-    this.#dirty = false;
+    // #dirty stays: only a successful write clears it. Forgetting what was read from a repository publishes nothing.
+  }
+
+  #savedDirty() {
+    try {
+      return this.#storage.getItem(this.#keys.unpublishedChanges) === "true";
+    } catch {
+      return false;
+    }
+  }
+
+  /** Record whether there are changes not yet written, and save it. */
+  #setDirty(dirty) {
+    this.#dirty = dirty;
+    try {
+      // Written every time, not only on a change: another tab of this device may have removed the key.
+      if (dirty) this.#storage.setItem(this.#keys.unpublishedChanges, "true");
+      else this.#storage.removeItem(this.#keys.unpublishedChanges);
+    } catch {
+      // A full or blocked store must not throw into the app's own edit; only a restart would forget.
+    }
   }
 
   // ── Encryption (format v2, src/format.js) ────────────────────────────────
@@ -445,7 +474,7 @@ export class RepoSync {
     const files = snapshotsOf(listing.files);
     const own = files.find((file) => file.name === ownName);
     this.#ownSha = own?.sha || null;
-    if (!own) this.#dirty = true; // we have published nothing yet
+    if (!own) this.#setDirty(true); // we have published nothing yet
 
     let changed = false;
     this.#unreadable.clear();
@@ -476,7 +505,7 @@ export class RepoSync {
       if (this.#recordCounter(file.name.slice(0, 16), result.counter).rollback) {
         this.#rollbacks.add(file.name);
         // R12: our own file went back; publishing again with a higher counter repairs it.
-        if (file.name === ownName) this.#dirty = true;
+        if (file.name === ownName) this.#setDirty(true);
       } else {
         this.#rollbacks.delete(file.name);
       }
@@ -499,7 +528,7 @@ export class RepoSync {
     this.#etag = listing.etag; // null when nothing is published yet
     // We never overwrite our own file silently: if we cannot read it, it may hold data nothing else
     // has (R3). Publishing is held back until the user confirms with replaceOwnFile().
-    if (this.#replaceOwn && this.#unreadable.delete(ownName)) this.#dirty = true;
+    if (this.#replaceOwn && this.#unreadable.delete(ownName)) this.#setDirty(true);
     this.lastPull = this.#now();
     return changed;
   }
@@ -536,7 +565,7 @@ export class RepoSync {
     if (!UNREADABLE.has(reason)) return;
     this.#replaceOwn = true;
     this.#unreadable.delete(`${this.settings.deviceId}.bin`);
-    this.#dirty = true;
+    this.#setDirty(true);
     // If a round is already running, it is queued and needs the flag; otherwise this round is the one
     // the user confirmed, so the flag must not outlive it (even when the push fails).
     const queued = this.#busy;
@@ -602,7 +631,7 @@ export class RepoSync {
       this.#recordCounter(deviceId, counter);
       this.#rollbacks.delete(name);
       if (settings.newSecretUnwritten) this.#save({ ...this.settings, newSecretUnwritten: false });
-      if (this.#changeCount === changesBefore) this.#dirty = false; // edits made while writing still need a write
+      if (this.#changeCount === changesBefore) this.#setDirty(false); // edits made while writing still need a write
       this.#replaceOwn = false;
       this.lastPush = this.#now();
       return;
@@ -665,7 +694,7 @@ export class RepoSync {
     // announced itself would be published back, and two devices would write at each other for ever.
     this.#unsubscribeState = this.#state.subscribe(() => {
       this.#changeCount++;
-      this.#dirty = true;
+      this.#setDirty(true);
       this.lastLocalChange = this.#now();
       this.#schedulePush();
     });

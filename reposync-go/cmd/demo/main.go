@@ -237,8 +237,14 @@ func (n *node) say(format string, args ...any) { fmt.Fprintf(n.out, format+"\n",
 // start joins from a link if there is one, then connects: with no link and no earlier connection that starts
 // sync (makes the secret, R6); with an earlier connection to this repository it carries on with it.
 func (n *node) start(repo, token, link string) error {
-	if link != "" && !n.dev.JoinFromLink(link) {
-		return errors.New("that is not a valid sync link")
+	if link != "" {
+		joined, err := n.dev.JoinFromLink(link, false) // a link for another key is refused, not followed
+		if err != nil {
+			return err
+		}
+		if !joined {
+			return errors.New("that is not a valid sync link")
+		}
 	}
 	before := len(n.app.byID)
 	if err := n.dev.Connect(repo, token); err != nil {

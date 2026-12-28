@@ -103,7 +103,8 @@ reference does **not** do, and the TUI must:
   database or uses the keychain (see "How the TUI stores secrets" above), implement the three-method `Storage`
   over it instead. A returning device keeps its `deviceId` so it replaces its own file, and keeps its highest
   counters so it can still report a rollback (R12); losing the counters never causes a false rollback, but it
-  can miss one. Keep one process per store: there is no lock.
+  can miss one. `OpenFileStorage` allows one writer (`ErrStorageInUse`); close it when done, and use
+  `OpenFileStorageReadOnly` for a command that only looks. A `Storage` of your own needs the same guarantee.
 - **Lock and schedule.** `Device` is for one goroutine. If the TUI runs a background loop, put one lock around
   `Sync`, the edits that call `MarkChanged`, and `Status`. R8 still holds: an idle poll writes nothing.
 - **Connect the app.** `Device` takes an `App` with `Encode() ([]byte, error)` and `Merge([]byte) error` (an error writes nothing and fails the round). Section 4 below is
@@ -148,7 +149,8 @@ Put it where the TUI's storage is, so the storage is written in one transaction 
 - **Start sync (first device):** `Device.Connect` with no secret generates it (16 random bytes from `crypto/rand`,
   base64url without padding; the user never chooses it, R2); the TUI asks for an explicit confirmation first (R6),
   then prints `SyncLink(...)` (§7) for the other devices. The link carries the key, so say so.
-- **Join:** `picr sync join <link>` calls `JoinFromLink`, which accepts the link from the picr-web app too (the `#`
+- **Join:** `picr sync join <link>` calls `JoinFromLink`, which refuses (`link-replaces-connection`) to replace another key unless
+  the user confirms, and accepts the link from the picr-web app too (the `#`
   fragment form; the interop test checks both directions), then asks for this device's own token.
 - **Status:** one line per state, driven by the code, not by text. SPEC.md §12 lists every code and the order in
   which `status()` chooses one; implement that table exactly. The wording is yours; `src/messages.js` has the

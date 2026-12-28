@@ -26,6 +26,9 @@ func TestFileStorageKeepsValuesAcrossOpens(t *testing.T) {
 	if err := s.Remove("b"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 	again, err := OpenFileStorage(path)
 	if err != nil {
 		t.Fatal(err)
@@ -46,8 +49,8 @@ func TestFileStorageKeepsValuesAcrossOpens(t *testing.T) {
 		t.Errorf("folder mode %v, want 0700", dirInfo.Mode().Perm())
 	}
 	entries, _ := os.ReadDir(filepath.Dir(path))
-	if len(entries) != 1 {
-		t.Errorf("%d files in the folder, want only the store", len(entries))
+	if len(entries) != 2 {
+		t.Errorf("%d files in the folder, want only the store and its lock", len(entries))
 	}
 }
 
@@ -179,7 +182,7 @@ func TestARestartedDeviceStillNoticesAFilePutBack(t *testing.T) {
 func TestStoredConnectionNeedsNoTokenToBeRestored(t *testing.T) {
 	st := NewMemoryStorage()
 	d, _ := openForTest(t, st, reposynctest.New("me/sync-data"))
-	if !d.JoinFromLink("#repo=me/sync-data&secret=" + testSecret) {
+	if joined, _ := d.JoinFromLink("#repo=me/sync-data&secret="+testSecret, false); !joined {
 		t.Fatal("link refused")
 	}
 	r, _ := openForTest(t, st, reposynctest.New("me/sync-data"))
